@@ -228,242 +228,195 @@ class AgentCoreStack(Stack):
             properties={"ProjectName": build_project.project_name, "SourceHash": source_hash},
         )
 
-        # ===== AgentCore Execution Role =====
-        agent_role = iam.Role(
-            self, "AgentRole",
-            assumed_by=iam.CompositePrincipal(
-                iam.ServicePrincipal("bedrock.amazonaws.com"),
-                iam.ServicePrincipal("bedrock-agentcore.amazonaws.com")
-            ),
-            role_name=f"data-analyst-agent-role-{self.stack_name}-{self.region}"
-        )
-
-        agent_role_policy = iam.Policy(
-            self, "AgentRolePolicy",
-            statements=[
-                iam.PolicyStatement(
-                    effect=iam.Effect.ALLOW,
-                    actions=[
-                        "athena:StartQueryExecution",
-                        "athena:GetQueryExecution", 
-                        "athena:GetQueryResults",
-                        "athena:StopQueryExecution"
-                    ],
-                    resources=["*"]
-                ),
-                iam.PolicyStatement(
-                    effect=iam.Effect.ALLOW,
-                    actions=[
-                        "glue:GetTable",
-                        "glue:GetDatabase",
-                        "glue:GetTables",
-                        "glue:GetPartitions",
-                        "glue:GetPartition"
-                    ],
-                    resources=[
-                        f"arn:aws:glue:{self.region}:{self.account}:catalog",
-                        f"arn:aws:glue:{self.region}:{self.account}:database/{data_stack.glue_database.ref}",
-                        f"arn:aws:glue:{self.region}:{self.account}:table/{data_stack.glue_database.ref}/*"
-                    ]
-                ),
-                iam.PolicyStatement(
-                    effect=iam.Effect.ALLOW,
-                    actions=[
-                        "ssm:GetParameter", 
-                        "ssm:GetParameters"
-                    ],
-                    resources=[
-                        f"arn:aws:ssm:{self.region}:{self.account}:parameter/data-analyst/*"
-                    ]
-                ),
-                iam.PolicyStatement(
-                    effect=iam.Effect.ALLOW,
-                    actions=[
-                        "s3vectors:QueryVectors", 
-                        "s3vectors:GetVectors"
-                    ],
-                    resources=[
-                        f"arn:aws:s3vectors:{self.region}:{self.account}:bucket/{data_stack.dataset_embeddings.vector_bucket_name}/index/*"
-                    ]
-                ),
-                iam.PolicyStatement(
-                    effect=iam.Effect.ALLOW,
-                    actions=[
-                        "s3:GetObject",
-                        "s3:PutObject",
-                        "s3:GetObject",
-                        "s3:ListBucket",
-                        "s3:GetBucketLocation"
-                    ],
-                    resources=[
-                        f"arn:aws:s3:::{data_stack.athena_data_bucket.bucket_name}",
-                        f"arn:aws:s3:::{data_stack.athena_data_bucket.bucket_name}/*",
-                        f"arn:aws:s3:::{data_stack.dataset_embeddings.vector_bucket_name}",
-                        f"arn:aws:s3:::{data_stack.dataset_embeddings.vector_bucket_name}/*"
-                    ]
-                ),
-                iam.PolicyStatement(
-                    effect=iam.Effect.ALLOW,
-                    actions=[
-                        "s3:GetObject",
-                        "s3:PutObject",
-                        "s3:ListBucket",
-                        "s3:GetBucketLocation"
-                    ],
-                    resources=[
-                        f"arn:aws:s3:::{data_stack.athena_query_results_bucket.bucket_name}",
-                        f"arn:aws:s3:::{data_stack.athena_query_results_bucket.bucket_name}/*"
-                    ]
-                ),
-                iam.PolicyStatement(
-                    effect=iam.Effect.ALLOW,
-                    actions=[
-                        "ecr:GetAuthorizationToken",
-                        "ecr:BatchCheckLayerAvailability",
-                        "ecr:GetDownloadUrlForLayer",
-                        "ecr:BatchGetImage"
-                    ],
-                    resources=["*"]
-                ),
-                iam.PolicyStatement(
-                    effect=iam.Effect.ALLOW,
-                    actions=[
-                        "logs:DescribeLogStreams",
-                        "logs:CreateLogGroup",
-                        "logs:DescribeLogGroups",
-                        "logs:CreateLogStream", 
-                        "logs:PutLogEvents"
-                    ],
-                    resources=[f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/*", f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/*:log-stream:*"]
-                ),
-                iam.PolicyStatement(
-                    effect=iam.Effect.ALLOW,
-                    actions=[
-                        "xray:PutTraceSegments",
-                        "xray:PutTelemetryRecords", 
-                        "xray:GetSamplingRules",
-                        "xray:GetSamplingTargets"
-                    ],
-                    resources=["*"]
-                ),
-                iam.PolicyStatement(
-                    effect=iam.Effect.ALLOW,
-                    actions=["cloudwatch:PutMetricData"],
-                    resources=["*"],
-                    conditions={
-                        "StringEquals": {
-                            "cloudwatch:namespace": "bedrock-agentcore"
-                        }
-                    }
-                ),
-                iam.PolicyStatement(
-                    sid="BedrockModelInvocation",
-                    effect=iam.Effect.ALLOW,
-                    actions=[
-                        "bedrock:InvokeModel",
-                        "bedrock:InvokeModelWithResponseStream"
-                    ],
-                    resources=[
-                        "arn:aws:bedrock:*::foundation-model/*",
-                        f"arn:aws:bedrock:{self.region}:{self.account}:*"
-                    ]
-                ),
-                iam.PolicyStatement(
-                    sid="BedrockAgentCoreRuntime",
-                    effect=iam.Effect.ALLOW,
-                    actions=["bedrock-agentcore:InvokeAgentRuntime"],
-                    resources=[f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:runtime/*"]
-                ),
-                iam.PolicyStatement(
-                    sid="BedrockAgentCoreMemoryCreateMemory",
-                    effect=iam.Effect.ALLOW,
-                    actions=["bedrock-agentcore:CreateMemory"],
-                    resources=["*"]
-                ),
-                iam.PolicyStatement(
-                    sid="BedrockAgentCoreMemory",
-                    effect=iam.Effect.ALLOW,
-                    actions=[
-                        "bedrock-agentcore:CreateEvent",
-                        "bedrock-agentcore:GetEvent",
-                        "bedrock-agentcore:GetMemory",
-                        "bedrock-agentcore:GetMemoryRecord",
-                        "bedrock-agentcore:ListActors",
-                        "bedrock-agentcore:ListEvents",
-                        "bedrock-agentcore:ListMemoryRecords",
-                        "bedrock-agentcore:ListSessions",
-                        "bedrock-agentcore:DeleteEvent",
-                        "bedrock-agentcore:DeleteMemoryRecord",
-                        "bedrock-agentcore:RetrieveMemoryRecords"
-                    ],
-                    resources=[f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:memory/*"]
-                ),
-                iam.PolicyStatement(
-                    sid="BedrockAgentCoreIdentityGetResourceApiKey",
-                    effect=iam.Effect.ALLOW,
-                    actions=["bedrock-agentcore:GetResourceApiKey"],
-                    resources=[
-                        f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:token-vault/default",
-                        f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:token-vault/default/apikeycredentialprovider/*",
-                        f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:workload-identity-directory/default",
-                        f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:workload-identity-directory/default/workload-identity/*"
-                    ]
-                ),
-                iam.PolicyStatement(
-                    sid="BedrockAgentCoreIdentityGetResourceOauth2Token",
-                    effect=iam.Effect.ALLOW,
-                    actions=["bedrock-agentcore:GetResourceOauth2Token"],
-                    resources=[
-                        f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:token-vault/default",
-                        f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:token-vault/default/oauth2credentialprovider/*",
-                        f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:workload-identity-directory/default",
-                        f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:workload-identity-directory/default/workload-identity/*"
-                    ]
-                ),
-                iam.PolicyStatement(
-                    sid="BedrockAgentCoreIdentityGetWorkloadAccessToken",
-                    effect=iam.Effect.ALLOW,
-                    actions=[
-                        "bedrock-agentcore:GetWorkloadAccessToken",
-                        "bedrock-agentcore:GetWorkloadAccessTokenForJWT",
-                        "bedrock-agentcore:GetWorkloadAccessTokenForUserId"
-                    ],
-                    resources=[
-                        f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:workload-identity-directory/default",
-                        f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:workload-identity-directory/default/workload-identity/*"
-                    ]
-                )
-            ],
-            roles=[agent_role]
-        )
-
-        NagSuppressions.add_resource_suppressions(
-            agent_role_policy,
-            [{"id": "AwsSolutions-IAM5", "reason": "Agent requires wildcards for Athena queries, Glue tables, S3 buckets, Bedrock models, and AgentCore resources"}]
-        )
-
-        self.agent_runtime = bedrockagentcore.CfnRuntime(
+        # ===== AgentCore Runtime (L2) =====
+        # The L2 construct creates the execution role (ECR pull, CloudWatch Logs,
+        # X-Ray) and grants ECR pull on the repository. Only application-specific
+        # permissions are added below.
+        self.agent_runtime = bedrockagentcore.Runtime(
             self,
             "AgentRuntime",
-            agent_runtime_name=agent_name,
-            agent_runtime_artifact=bedrockagentcore.CfnRuntime.AgentRuntimeArtifactProperty(
-                container_configuration=bedrockagentcore.CfnRuntime.ContainerConfigurationProperty(
-                    container_uri=f"{ecr_repository.repository_uri}:{image_tag}"
-                )
+            runtime_name=agent_name,
+            agent_runtime_artifact=bedrockagentcore.AgentRuntimeArtifact.from_ecr_repository(
+                ecr_repository, image_tag
             ),
-            network_configuration=bedrockagentcore.CfnRuntime.NetworkConfigurationProperty(
-                network_mode="PUBLIC",
-            ),
-            protocol_configuration="HTTP",
-            role_arn=agent_role.role_arn,
+            network_configuration=bedrockagentcore.RuntimeNetworkConfiguration.using_public_network(),
             description=f"Data-Analyst agent runtime for {self.stack_name}",
+            lifecycle_configuration=bedrockagentcore.LifecycleConfiguration(
+                idle_runtime_session_timeout=Duration.minutes(15),
+                max_lifetime=Duration.hours(8),
+            ),
             environment_variables={
                 "AWS_DEFAULT_REGION": self.region,
                 "DATABASES_METADATA_S3": data_stack.athena_data_bucket.bucket_name,
                 "ATHENA_OUTPUT_LOCATION": data_stack.athena_query_results_bucket.bucket_name,
                 "VERSION_HASH": source_hash,
-                "USER_AGENT_STRING": SOLUTION_USER_AGENT
+                "USER_AGENT_STRING": SOLUTION_USER_AGENT,
             },
+        )
+        # Keep the logical ID of the former L1 resource so CloudFormation updates
+        # the existing runtime in place instead of replacing it.
+        self.agent_runtime.node.default_child.override_logical_id("AgentRuntime")
+
+        agent_policy_statements = [
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "athena:StartQueryExecution",
+                    "athena:GetQueryExecution", 
+                    "athena:GetQueryResults",
+                    "athena:StopQueryExecution"
+                ],
+                resources=["*"]
+            ),
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "glue:GetTable",
+                    "glue:GetDatabase",
+                    "glue:GetTables",
+                    "glue:GetPartitions",
+                    "glue:GetPartition"
+                ],
+                resources=[
+                    f"arn:aws:glue:{self.region}:{self.account}:catalog",
+                    f"arn:aws:glue:{self.region}:{self.account}:database/{data_stack.glue_database.ref}",
+                    f"arn:aws:glue:{self.region}:{self.account}:table/{data_stack.glue_database.ref}/*"
+                ]
+            ),
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "ssm:GetParameter", 
+                    "ssm:GetParameters"
+                ],
+                resources=[
+                    f"arn:aws:ssm:{self.region}:{self.account}:parameter/data-analyst/*"
+                ]
+            ),
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "s3vectors:QueryVectors", 
+                    "s3vectors:GetVectors"
+                ],
+                resources=[
+                    f"arn:aws:s3vectors:{self.region}:{self.account}:bucket/{data_stack.dataset_embeddings.vector_bucket_name}/index/*"
+                ]
+            ),
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "s3:GetObject",
+                    "s3:PutObject",
+                    "s3:GetObject",
+                    "s3:ListBucket",
+                    "s3:GetBucketLocation"
+                ],
+                resources=[
+                    f"arn:aws:s3:::{data_stack.athena_data_bucket.bucket_name}",
+                    f"arn:aws:s3:::{data_stack.athena_data_bucket.bucket_name}/*",
+                    f"arn:aws:s3:::{data_stack.dataset_embeddings.vector_bucket_name}",
+                    f"arn:aws:s3:::{data_stack.dataset_embeddings.vector_bucket_name}/*"
+                ]
+            ),
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "s3:GetObject",
+                    "s3:PutObject",
+                    "s3:ListBucket",
+                    "s3:GetBucketLocation"
+                ],
+                resources=[
+                    f"arn:aws:s3:::{data_stack.athena_query_results_bucket.bucket_name}",
+                    f"arn:aws:s3:::{data_stack.athena_query_results_bucket.bucket_name}/*"
+                ]
+            ),
+            iam.PolicyStatement(
+                sid="BedrockModelInvocation",
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "bedrock:InvokeModel",
+                    "bedrock:InvokeModelWithResponseStream"
+                ],
+                resources=[
+                    "arn:aws:bedrock:*::foundation-model/*",
+                    f"arn:aws:bedrock:{self.region}:{self.account}:*"
+                ]
+            ),
+            iam.PolicyStatement(
+                sid="BedrockAgentCoreRuntime",
+                effect=iam.Effect.ALLOW,
+                actions=["bedrock-agentcore:InvokeAgentRuntime"],
+                resources=[f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:runtime/*"]
+            ),
+            iam.PolicyStatement(
+                sid="BedrockAgentCoreMemoryCreateMemory",
+                effect=iam.Effect.ALLOW,
+                actions=["bedrock-agentcore:CreateMemory"],
+                resources=["*"]
+            ),
+            iam.PolicyStatement(
+                sid="BedrockAgentCoreMemory",
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "bedrock-agentcore:CreateEvent",
+                    "bedrock-agentcore:GetEvent",
+                    "bedrock-agentcore:GetMemory",
+                    "bedrock-agentcore:GetMemoryRecord",
+                    "bedrock-agentcore:ListActors",
+                    "bedrock-agentcore:ListEvents",
+                    "bedrock-agentcore:ListMemoryRecords",
+                    "bedrock-agentcore:ListSessions",
+                    "bedrock-agentcore:DeleteEvent",
+                    "bedrock-agentcore:DeleteMemoryRecord",
+                    "bedrock-agentcore:RetrieveMemoryRecords"
+                ],
+                resources=[f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:memory/*"]
+            ),
+            iam.PolicyStatement(
+                sid="BedrockAgentCoreIdentityGetResourceApiKey",
+                effect=iam.Effect.ALLOW,
+                actions=["bedrock-agentcore:GetResourceApiKey"],
+                resources=[
+                    f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:token-vault/default",
+                    f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:token-vault/default/apikeycredentialprovider/*",
+                    f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:workload-identity-directory/default",
+                    f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:workload-identity-directory/default/workload-identity/*"
+                ]
+            ),
+            iam.PolicyStatement(
+                sid="BedrockAgentCoreIdentityGetResourceOauth2Token",
+                effect=iam.Effect.ALLOW,
+                actions=["bedrock-agentcore:GetResourceOauth2Token"],
+                resources=[
+                    f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:token-vault/default",
+                    f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:token-vault/default/oauth2credentialprovider/*",
+                    f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:workload-identity-directory/default",
+                    f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:workload-identity-directory/default/workload-identity/*"
+                ]
+            ),
+            iam.PolicyStatement(
+                sid="BedrockAgentCoreIdentityGetWorkloadAccessToken",
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "bedrock-agentcore:GetWorkloadAccessToken",
+                    "bedrock-agentcore:GetWorkloadAccessTokenForJWT",
+                    "bedrock-agentcore:GetWorkloadAccessTokenForUserId"
+                ],
+                resources=[
+                    f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:workload-identity-directory/default",
+                    f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:workload-identity-directory/default/workload-identity/*"
+                ]
+            )
+        ]
+        for statement in agent_policy_statements:
+            self.agent_runtime.add_to_role_policy(statement)
+
+        NagSuppressions.add_resource_suppressions(
+            self.agent_runtime,
+            [{"id": "AwsSolutions-IAM5", "reason": "Agent requires wildcards for Athena queries, Glue tables, S3 buckets, Bedrock models, and AgentCore resources"}],
+            apply_to_children=True
         )
 
         # AgentCore Runtime depends on successful image build and trace configuration
@@ -473,12 +426,12 @@ class AgentCoreStack(Stack):
         ssm.StringParameter(
             self, "AgentRuntimeARNParam",
             parameter_name="/data-analyst/agent-runtime-arn",
-            string_value=self.agent_runtime.attr_agent_runtime_arn
+            string_value=self.agent_runtime.agent_runtime_arn
         )
         CfnOutput(
             self,
             "AgentRuntimeArn",
             description="ARN of the created agent runtime",
-            value=self.agent_runtime.attr_agent_runtime_arn,
+            value=self.agent_runtime.agent_runtime_arn,
             export_name=f"{self.stack_name}-AgentRuntimeArn",
         )

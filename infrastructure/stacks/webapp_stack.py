@@ -74,13 +74,7 @@ class WebAppStack(Stack):
             ),
         )
 
-        authenticated_role.add_to_policy(iam.PolicyStatement(
-            actions=["bedrock-agentcore:InvokeAgentRuntime"],
-            resources=[
-                agent_stack.agent_runtime.attr_agent_runtime_arn,
-                f"{agent_stack.agent_runtime.attr_agent_runtime_arn}/*",
-            ],
-        ))
+        agent_stack.agent_runtime.grant_invoke_runtime(authenticated_role)
 
         NagSuppressions.add_resource_suppressions(
             authenticated_role,
@@ -148,6 +142,6 @@ class WebAppStack(Stack):
         CfnOutput(self, "CognitoUserPoolId", value=user_pool.user_pool_id)
         CfnOutput(self, "CognitoClientId", value=user_pool_client.user_pool_client_id)
         CfnOutput(self, "CognitoIdentityPoolId", value=identity_pool.ref)
-        CfnOutput(self, "AgentRuntimeArn", value=agent_stack.agent_runtime.attr_agent_runtime_arn)
+        CfnOutput(self, "AgentRuntimeArn", value=agent_stack.agent_runtime.agent_runtime_arn)
         CfnOutput(self, "UIBucketName", value=ui_bucket.bucket_name)
         CfnOutput(self, "DistributionId", value=distribution.distribution_id)

@@ -1,5 +1,5 @@
 # CDK
-aws-cdk-lib
+aws-cdk-lib==2.278.0
 constructs
 cdk-s3-vectors
 # v3 removed NagSuppressions (replaced by Validations.of().acknowledge()); stay on v2 until migrated
