@@ -24,9 +24,13 @@
     - [Run the Agent Locally](#run-the-agent-locally)
     - [Run the UI Locally](#run-the-ui-locally)
     - [Continuous Integration](#continuous-integration)
-  - [Benchmarks](#benchmarks)
-    - [Dataset Search Benchmark](#dataset-search-benchmark)
-    - [Agent Benchmark](#agent-benchmark)
+  - [Evaluation](#evaluation)
+    - [What is measured](#what-is-measured)
+    - [Running the evaluation](#running-the-evaluation)
+    - [Evaluation data](#evaluation-data)
+    - [Comparing two versions](#comparing-two-versions)
+    - [Dataset search](#dataset-search)
+    - [Model comparison](#model-comparison)
   - [Next Steps](#next-steps)
   - [Cleanup](#cleanup)
   - [Notices](#notices)
@@ -86,7 +90,7 @@ From that point on, the dataset is both queryable and discoverable by the agent.
 
 ### Query Flow
 
-A user signs in to the React web app (served behind Amazon CloudFront with AWS WAF and authenticated by Amazon Cognito) and asks a question in plain English. The web app invokes the agent on Amazon Bedrock AgentCore. The agent searches the relevant datasets from the S3 Vectors index, then reasons through the question by writing and executing Python code. It calls Athena to fetch data, joins datasets in pandas, generates a chart, and streams the final answer back to the UI.
+A user signs in to the React web app (served behind Amazon CloudFront with AWS WAF and authenticated by Amazon Cognito) and asks a question in plain English. The web app invokes the agent on Amazon Bedrock AgentCore. The agent searches the relevant datasets from the S3 Vectors index, then reasons through the question by writing and executing Python code. It calls Athena (in the `datasets-workgroup` workgroup, which enforces the results location and encryption) to fetch data, joins datasets in pandas, generates a chart, and streams the final answer back to the UI.
 
 ## Design Decisions
 
@@ -164,7 +168,7 @@ Self-explanatory data is essentially free in Parquet, and expensive in CSV.
 
 ## Deployment Validation
 After a successful CDK deployment, on the CloudFormation page of the AWS console you should see four stacks:
-* `DataStack`: ingestion S3 bucket, ingestion Lambdas, Athena datasets database, S3 Vectors bucket and index.
+* `DataStack`: ingestion S3 bucket, ingestion Lambdas, Athena datasets database and `datasets-workgroup` workgroup, S3 Vectors bucket and index.
 * `AgentCoreStack`: ECR repository, CodeBuild project that builds and pushes the agent container, Amazon Bedrock AgentCore runtime resource, and IAM execution role.
 * `WebAppStack`: Amazon Cognito user pool, S3 bucket for the React build, and CloudFront distribution.
 * `WafStack`: AWS WAF web ACL attached to CloudFront (deployed in us-east-1).
@@ -211,6 +215,8 @@ Upload both files:
 aws s3 cp data.parquet s3://datasets-<account-id>/datasets/<namespace>/<dataset-name>/
 aws s3 cp dataset.json s3://datasets-<account-id>/metadata/<namespace>/<dataset-name>/
 ```
+
+The Glue table takes its column types from the Parquet schema, and the agent uses them when it filters a dataset: a numeric column (for example a `time_period` stored as `bigint`) is filtered with a number, a text column with a string. The `observation` column should hold numbers. A dataset whose observations are qualitative (for example "yes"/"no") works too: the agent then receives the column as text.
 
 Two Lambda functions trigger automatically: one registers an external table in the Glue Data Catalog, the other embeds the `indexing-description` and adds a vector to the S3 Vectors index.
 
@@ -283,32 +289,96 @@ npx playwright install chromium
 E2E_AGENT_PYTHON=$(which python) npm run test:e2e
 ```
 
-## Benchmarks
-The `agent` directory contains two benchmarks, to compare the performance of different foundational models.
+## Evaluation
 
-### Dataset Search Benchmark
-To run the dataset search benchmark use the following script:
-```
-python aws_data_analyst/evaluation/benchmark_dataset_discovery.py
-```
+One command line covers the whole evaluation. Run it from the `agent` directory with AWS credentials for the account where the stacks are deployed:
 
-| Model                                     | Latency (ms) | Mean Recall@3 |
-| ----------------------------------------- | ------------ | ------------- |
-| amazon.nova-2-multimodal-embeddings-v1:0  |  326         |  78%          |
-| cohere.embed-v4:0                         |  215         |  76%          |
-
-### Agent Benchmark
-To run the agent benchmark use the following script:
-```
-python aws_data_analyst/evaluation/benchmark_agent.py
+```bash
+cd agent
+python -m aws_data_analyst.evaluation --help
 ```
 
-| Model                                            | Median Latency (s) | Mean Cost ($) | Mean Score |
-| ------------------------------------------------ | ------------------ | ------------- | ---------- |
-| minimax.minimax-m2                               | 6.8                | 0.02          | 57%        |
-| global.anthropic.claude-haiku-4-5-20251001-v1:0  | 2.8                | 0.07          | 50%        |
-| global.anthropic.claude-sonnet-4-6               | 8.0                | 0.20          | 74%        |
-| global.anthropic.claude-opus-4-6-v1              | 5.2                | 0.37          | 89%        |
+### What is measured
+
+| Command | Measures | Runs against |
+| --- | --- | --- |
+| `retrieval` | Dataset search: mean reciprocal rank, recall@3 and query latency per embedding model | Development vector index (S3 Vectors) |
+| `agent` | End-to-end answers: latency split into LLM, Athena, agent start-up and the rest; model cycles; Athena calls and failures; tokens and cost; answer quality scored by an LLM judge against reference answers | The deployed AgentCore runtime, as the web app uses it |
+| `sql` | Latency of the Athena query path (submit, wait, engine time, result fetch, DataFrame conversion), with no LLM | The deployed runtime, measured from inside it |
+| `references` | Computes the expected answers of the questions | Athena |
+| `report`, `compare` | Markdown tables from a results file, and a paired before/after comparison | Local files |
+
+The agent returns the latency breakdown in `metrics` of every result (`metrics.agent.timeline`, `metrics.query.calls` for the first 50 Athena calls, `metrics.service`), so the same data is available for any request from the UI or the API.
+
+### Running the evaluation
+
+```bash
+# Dataset search (add --index to rebuild the development index first)
+python -m aws_data_analyst.evaluation retrieval
+
+# Expected answers of the questions (needed once, and after changing a reference script)
+python -m aws_data_analyst.evaluation references
+
+# End to end: 3 repetitions per question. The first runs on a fresh session (cold), the others on the same session (warm)
+python -m aws_data_analyst.evaluation agent --label my-run --repetitions 3 --workers 3
+
+# Query latency: 20 shuffled passes over the SQL corpus after 2 warm-up passes
+python -m aws_data_analyst.evaluation sql --label my-run --repetitions 20 --warmup 2
+python -m aws_data_analyst.evaluation sql --label my-run --concurrency 10 --repetitions 5 --only pl- agg- join-
+```
+
+The `sql` command needs the runtime to accept benchmark requests, which is off by default. Deploy once with `cdk deploy AgentCoreStack -c enableBenchmarkMode=true`, and redeploy without the flag to switch it off.
+
+Each run writes `dev/results/<label>/` (ignored by git) with the raw records (`agent.jsonl`, `sql.jsonl`) and a markdown report next to them. `python -m aws_data_analyst.evaluation report <file>` prints the report of any results file again.
+
+Measurements to keep in mind when reading results:
+- The LLM dominates end-to-end time and varies from run to run: the same question can take a different number of cycles and queries. Repeating a question twice with unchanged code gives total times whose geometric-mean ratio is within about ±11 % (95 % interval) over 24 questions, which each report prints as the "noise floor". Judge changes to the query path on the `sql` benchmark, and use Athena time per run and "total minus LLM" for end-to-end comparisons.
+- The first request of a new session is slower, and the first requests right after a deployment much more so (the container image is pulled). Wait for a few requests before measuring.
+
+### Evaluation data
+
+Everything is in `data/evaluation/`:
+
+| File | Content |
+| --- | --- |
+| `questions.json` | Natural-language questions for the `agent` command: ONS and OECD, small to 600 MB datasets, lookups, aggregations, multi-series and charts. Each lists the datasets expected to answer it. |
+| `references/<question-id>.py`, `references.json` | A short pandas/SQL script per question that computes the expected answer, and its stored output. Questions without a script are run but not scored. |
+| `retrieval_queries.json` | Short queries and their expected datasets for the `retrieval` command (the datasets of `questions.json` are added). |
+| `sql_queries.json` | The SQL corpus of the `sql` command: point lookups in the form the agent generates, scans, aggregations and joins. |
+
+To add a question, append it to `questions.json` and write `references/<id>.py` (it receives `query_handler` and `sql(query)` and prints the expected answer), then run the `references` command.
+
+### Comparing two versions
+
+Deploy the new version, run the same commands with a different label, and compare the two result files. Items are paired by question or query id, and the speed-up is the baseline median divided by the new median.
+
+```bash
+python -m aws_data_analyst.evaluation compare ../dev/results/baseline/sql.jsonl ../dev/results/my-run/sql.jsonl
+python -m aws_data_analyst.evaluation compare ../dev/results/baseline/agent.jsonl ../dev/results/my-run/agent.jsonl
+```
+
+Keep the question and query files, the model and the prompt unchanged between the two runs, unless they are the change under test. Raw results are not committed: keep the files of the baseline you compare against, and put the figures worth sharing in this README.
+
+### Dataset search
+
+`retrieval --index` embeds the description of every dataset (1,775 in the sample deployment) into a development index with each embedding model, then searches it with the 109 queries (83 short ONS queries and the questions that list their expected datasets). The search returns 3 datasets.
+
+| Embedding model | Mean reciprocal rank | Mean recall@3 | Median query latency (ms) |
+| --- | --- | --- | --- |
+| amazon.nova-2-multimodal-embeddings-v1:0 (`nova`, default) | 0.59 | 69% | 433 |
+| cohere.embed-v4:0 (`cohere`) | 0.59 | 67% | 389 |
+
+These replace the figures of earlier versions, which came from a smaller index and ONS-only queries. The latency is the embedding plus the vector search, measured from a laptop.
+
+### Model comparison
+
+`agent --model <id>` (repeatable) runs the same questions on several models and reports each one. Results of one run of the 26 questions per model on the deployed agent (22 questions have a reference answer; the score is the LLM judge's mean over them, and one run per question is noisy, a few points either way):
+
+| Model | Median time to answer (s) | p90 (s) | Mean cost per answer ($) | Mean score |
+| --- | --- | --- | --- | --- |
+| global.anthropic.claude-haiku-5-5 | 16.9 | 36.1 | 0.007 | 78% |
+| global.anthropic.claude-sonnet-5-5 | 17.8 | 32.6 | 0.117 | 86% |
+| global.anthropic.claude-opus-5-5 (default) | 24.1 | 34.8 | 0.192 | 80% |
 
 ## Next Steps
 The system can work with any other dataset — simply upload its Parquet data file and JSON metadata file to the corresponding S3 bucket paths. See [Adding Your Own Datasets](#adding-your-own-datasets) for details.

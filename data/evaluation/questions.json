@@ -1,0 +1,210 @@
+[
+  {
+    "id": "ons-01",
+    "category": "lookup",
+    "question": "how many people live in cambridge",
+    "datasets": [
+      "ons.mid_year_pop_est"
+    ]
+  },
+  {
+    "id": "ons-02",
+    "category": "lookup",
+    "question": "How many 16-24 year-olds are unemployed?",
+    "datasets": [
+      "ons.labour_market"
+    ]
+  },
+  {
+    "id": "ons-03",
+    "category": "lookup",
+    "question": "What percentage of those aged 65 or over are in work?",
+    "datasets": [
+      "ons.labour_market"
+    ]
+  },
+  {
+    "id": "ons-04",
+    "category": "lookup",
+    "question": "What is the latest monthly GDP estimate?",
+    "datasets": [
+      "ons.gdp_to_four_decimal_places"
+    ]
+  },
+  {
+    "id": "ons-05",
+    "category": "lookup",
+    "question": "What is the latest monthly GDP estimate for the education sector?",
+    "datasets": [
+      "ons.gdp_to_four_decimal_places"
+    ]
+  },
+  {
+    "id": "ons-06",
+    "category": "lookup",
+    "question": "What was the inflation for December?",
+    "datasets": [
+      "ons.cpih01"
+    ]
+  },
+  {
+    "id": "ons-07",
+    "category": "lookup",
+    "question": "What is the current CPI index for car sales?",
+    "datasets": [
+      "ons.cpih01"
+    ]
+  },
+  {
+    "id": "ons-08",
+    "category": "lookup",
+    "question": "How many 30 year-olds live in Blaenau Gwent?",
+    "datasets": [
+      "ons.mid_year_pop_est"
+    ]
+  },
+  {
+    "id": "ons-09",
+    "category": "aggregate",
+    "question": "How many people aged 90 or over live in England and Wales in total?",
+    "datasets": [
+      "ons.mid_year_pop_est"
+    ]
+  },
+  {
+    "id": "ons-10",
+    "category": "aggregate",
+    "question": "How many people aged 100 or over died last week?",
+    "datasets": [
+      "ons.weekly_deaths_age_sex"
+    ]
+  },
+  {
+    "id": "ons-11",
+    "category": "lookup",
+    "question": "How many 72 year olds died in London last week?",
+    "datasets": [
+      "ons.weekly_deaths_age_sex"
+    ]
+  },
+  {
+    "id": "ons-12",
+    "category": "aggregate",
+    "question": "who are the uk's main trading partners",
+    "datasets": [
+      "ons.trade"
+    ]
+  },
+  {
+    "id": "ons-13",
+    "category": "aggregate",
+    "question": "what is the average salary in the uk",
+    "datasets": [
+      "ons.ashe_tables_7_and_8"
+    ]
+  },
+  {
+    "id": "oecd-01",
+    "category": "lookup",
+    "question": "According to the latest OECD Economic Outlook, what is the projected real GDP growth of Japan in 2026?",
+    "datasets": [
+      "oecd.dsd_eo_df_eo"
+    ]
+  },
+  {
+    "id": "oecd-02",
+    "category": "multi",
+    "question": "Compare the projected real GDP growth of the United States, Germany and Japan for 2025 and 2026 in the latest OECD Economic Outlook.",
+    "datasets": [
+      "oecd.dsd_eo_df_eo"
+    ]
+  },
+  {
+    "id": "oecd-03",
+    "category": "lookup",
+    "question": "What is the latest monthly seasonally adjusted unemployment rate in Spain (all persons aged 15 or over) in the OECD data, and for which month?",
+    "datasets": [
+      "oecd.dsd_lfs_df_ialfs_une_m"
+    ]
+  },
+  {
+    "id": "oecd-04",
+    "category": "multi",
+    "question": "Which of Spain, France and Italy had the highest seasonally adjusted unemployment rate (all persons aged 15 or over) in the latest month available, and what were the three rates?",
+    "datasets": [
+      "oecd.dsd_lfs_df_ialfs_une_m"
+    ]
+  },
+  {
+    "id": "oecd-05",
+    "category": "lookup",
+    "question": "What share of GDP did France spend on health in 2022 in total?",
+    "datasets": [
+      "oecd.dsd_sha_df_sha"
+    ]
+  },
+  {
+    "id": "oecd-06",
+    "category": "lookup",
+    "question": "What was the overall Services Trade Restrictiveness Index of Japan in 2024?",
+    "datasets": [
+      "oecd.dsd_stri_df_stri_main"
+    ]
+  },
+  {
+    "id": "oecd-07",
+    "category": "lookup",
+    "question": "What was the value of total services exports from Germany to the United States in 2023 in the balanced OECD-WTO BaTIS data?",
+    "datasets": [
+      "oecd.dsd_batis_df_batis"
+    ]
+  },
+  {
+    "id": "oecd-08",
+    "category": "aggregate",
+    "question": "Which 5 countries had the largest total services exports to the United Kingdom in 2022 in the balanced BaTIS data?",
+    "datasets": [
+      "oecd.dsd_batis_df_batis"
+    ]
+  },
+  {
+    "id": "oecd-09",
+    "category": "lookup",
+    "question": "What were the total merchandise exports of Italy to France in 2022 in the OECD balanced international merchandise trade statistics (BIMTS, HS2017 2-digit), balanced value?",
+    "datasets": [
+      "oecd.dsd_bimts_df_bimts_hs2017_2d"
+    ]
+  },
+  {
+    "id": "oecd-10",
+    "category": "aggregate",
+    "question": "Who were Italy's top 3 merchandise export partners in 2022 in the OECD BIMTS dataset (HS2017 2-digit, balanced value)?",
+    "datasets": [
+      "oecd.dsd_bimts_df_bimts_hs2017_2d"
+    ]
+  },
+  {
+    "id": "oecd-11",
+    "category": "aggregate",
+    "question": "Which are the 3 product groups (HS 2-digit) with the largest exports from Germany to the United States in 2022 in the OECD BIMTS dataset (balanced value)?",
+    "datasets": [
+      "oecd.dsd_bimts_df_bimts_hs2017_2d"
+    ]
+  },
+  {
+    "id": "oecd-12",
+    "category": "viz",
+    "question": "Plot the monthly seasonally adjusted unemployment rate (all persons aged 15 or over) of the United Kingdom and Germany over the last 3 years.",
+    "datasets": [
+      "oecd.dsd_lfs_df_ialfs_une_m"
+    ]
+  },
+  {
+    "id": "oecd-13",
+    "category": "viz",
+    "question": "Plot the total services exports of Germany to the United States from 2005 to 2024 using the balanced BaTIS data.",
+    "datasets": [
+      "oecd.dsd_batis_df_batis"
+    ]
+  }
+]

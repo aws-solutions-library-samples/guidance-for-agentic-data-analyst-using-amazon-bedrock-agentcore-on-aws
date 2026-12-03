@@ -54,6 +54,7 @@ from strands.models import Model  # noqa: E402
 REGION = "us-east-1"
 DATA_BUCKET = "datasets-test"
 ATHENA_RESULTS_BUCKET = "athena-results-test"
+ATHENA_WORKGROUP = "datasets-workgroup-test"
 VECTOR_BUCKET = "vectors-test"
 VECTOR_INDEX = "datasets-test"
 EMBEDDING_DIMENSION = 1024
@@ -75,6 +76,7 @@ DATASET_METADATA = {
 SSM_PARAMETERS = {
     "data-bucket": DATA_BUCKET,
     "athena-query-results-bucket": ATHENA_RESULTS_BUCKET,
+    "athena-workgroup": ATHENA_WORKGROUP,
     "agent-runtime-arn": f"arn:aws:bedrock-agentcore:{REGION}:{DEFAULT_ACCOUNT_ID}:runtime/test",
     "vectordb_embedder": "nova",
     "vectordb_dimension": str(EMBEDDING_DIMENSION),
@@ -135,6 +137,23 @@ def _seed_aws():
         Key=f"metadata/ons/{DATASET_METADATA['id']}/dataset.json",
         Body=json.dumps(DATASET_METADATA).encode(),
     )
+
+    # The Athena workgroup and the Glue table describing the dataset (column types drive the query filters)
+    boto3.client("athena", region_name=REGION).create_work_group(
+        Name=ATHENA_WORKGROUP,
+        Configuration={"ResultConfiguration": {"OutputLocation": f"s3://{ATHENA_RESULTS_BUCKET}/"},
+                       "EnforceWorkGroupConfiguration": True},
+    )
+    glue = boto3.client("glue", region_name=REGION)
+    glue.create_database(DatabaseInput={"Name": "datasets"})
+    glue.create_table(DatabaseName="datasets", TableInput={
+        "Name": "dataset_ons_labour_market_test",
+        "StorageDescriptor": {"Columns": [
+            {"Name": "observation", "Type": "double"},
+            {"Name": "time", "Type": "string"},
+            {"Name": "geography", "Type": "string"},
+        ]},
+    })
 
 
 _seed_aws()

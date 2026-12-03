@@ -1,0 +1,218 @@
+[
+ {
+  "id": "pl-ons-pop",
+  "category": "point_lookup",
+  "dataset_id": "ons.mid-year-pop-est",
+  "filters": {
+   "geography": "Cambridge"
+  },
+  "limit": 10000
+ },
+ {
+  "id": "pl-ons-cpih",
+  "category": "point_lookup",
+  "dataset_id": "ons.cpih01",
+  "filters": {},
+  "limit": 10000
+ },
+ {
+  "id": "pl-eo-japan",
+  "category": "point_lookup",
+  "dataset_id": "oecd.dsd_eo_df_eo",
+  "filters": {
+   "ref_area": "Japan"
+  },
+  "limit": 10000
+ },
+ {
+  "id": "pl-lfs-spain",
+  "category": "point_lookup",
+  "dataset_id": "oecd.dsd_lfs_df_ialfs_indic",
+  "filters": {
+   "ref_area": "Spain"
+  },
+  "limit": 10000
+ },
+ {
+  "id": "pl-aea-germany",
+  "category": "point_lookup",
+  "dataset_id": "oecd.dsd_aea_df_aea",
+  "filters": {
+   "ref_area": "Germany"
+  },
+  "limit": 10000
+ },
+ {
+  "id": "pl-fdi-usa",
+  "category": "point_lookup",
+  "dataset_id": "oecd.dsd_fdi_df_fdi_flow_ctry",
+  "filters": {
+   "ref_area": "United States"
+  },
+  "limit": 10000
+ },
+ {
+  "id": "pl-sha-france",
+  "category": "point_lookup",
+  "dataset_id": "oecd.dsd_sha_df_sha",
+  "filters": {
+   "ref_area": "France"
+  },
+  "limit": 10000
+ },
+ {
+  "id": "pl-dac-germany",
+  "category": "point_lookup",
+  "dataset_id": "oecd.dsd_dac2_df_dac2a",
+  "filters": {
+   "donor": "Germany"
+  },
+  "limit": 10000
+ },
+ {
+  "id": "pl-stri-japan",
+  "category": "point_lookup",
+  "dataset_id": "oecd.dsd_stri_policy_df_stri_policy_main",
+  "filters": {
+   "ref_area": "Japan"
+  },
+  "limit": 10000
+ },
+ {
+  "id": "pl-batis-de-us",
+  "category": "point_lookup",
+  "dataset_id": "oecd.dsd_batis_df_batis",
+  "filters": {
+   "ref_area": "Germany",
+   "counterpart_area": "United States"
+  },
+  "limit": 10000
+ },
+ {
+  "id": "pl-batis-de",
+  "category": "point_lookup",
+  "dataset_id": "oecd.dsd_batis_df_batis",
+  "filters": {
+   "ref_area": "Germany"
+  },
+  "limit": 10000
+ },
+ {
+  "id": "pl-bimts-it-fr",
+  "category": "point_lookup",
+  "dataset_id": "oecd.dsd_bimts_df_bimts_hs2017_2d",
+  "filters": {
+   "ref_area": "Italy",
+   "counterpart_area": "France"
+  },
+  "limit": 10000
+ },
+ {
+  "id": "pl-bimts-it",
+  "category": "point_lookup",
+  "dataset_id": "oecd.dsd_bimts_df_bimts_hs2017_2d",
+  "filters": {
+   "ref_area": "Italy"
+  },
+  "limit": 10000
+ },
+ {
+  "id": "scan-ons-pop",
+  "category": "scan",
+  "dataset_id": "ons.mid-year-pop-est",
+  "filters": {},
+  "limit": 10000
+ },
+ {
+  "id": "scan-eo",
+  "category": "scan",
+  "dataset_id": "oecd.dsd_eo_df_eo",
+  "filters": {},
+  "limit": 10000
+ },
+ {
+  "id": "scan-lfs",
+  "category": "scan",
+  "dataset_id": "oecd.dsd_lfs_df_ialfs_indic",
+  "filters": {},
+  "limit": 10000
+ },
+ {
+  "id": "scan-stri",
+  "category": "scan",
+  "dataset_id": "oecd.dsd_stri_policy_df_stri_policy_main",
+  "filters": {},
+  "limit": 10000
+ },
+ {
+  "id": "scan-batis",
+  "category": "scan",
+  "dataset_id": "oecd.dsd_batis_df_batis",
+  "filters": {},
+  "limit": 10000
+ },
+ {
+  "id": "scan-bimts",
+  "category": "scan",
+  "dataset_id": "oecd.dsd_bimts_df_bimts_hs2017_2d",
+  "filters": {},
+  "limit": 10000
+ },
+ {
+  "id": "scan-batis-100",
+  "category": "scan",
+  "dataset_id": "oecd.dsd_batis_df_batis",
+  "filters": {},
+  "limit": 100
+ },
+ {
+  "id": "agg-count-batis",
+  "category": "aggregation",
+  "sql": "SELECT COUNT(*) AS n FROM dataset_oecd_dsd_batis_df_batis"
+ },
+ {
+  "id": "agg-count-bimts",
+  "category": "aggregation",
+  "sql": "SELECT COUNT(*) AS n FROM dataset_oecd_dsd_bimts_df_bimts_hs2017_2d"
+ },
+ {
+  "id": "agg-batis-partners",
+  "category": "aggregation",
+  "sql": "SELECT counterpart_area, SUM(observation) AS total FROM dataset_oecd_dsd_batis_df_batis WHERE ref_area = 'Germany' AND trade_flow = 'Exports' AND adjustment = 'Reported' AND time_period = 2022 GROUP BY counterpart_area ORDER BY total DESC LIMIT 10"
+ },
+ {
+  "id": "agg-bimts-products",
+  "category": "aggregation",
+  "sql": "SELECT product_hs, SUM(observation) AS total FROM dataset_oecd_dsd_bimts_df_bimts_hs2017_2d WHERE ref_area = 'Germany' AND counterpart_area = 'United States' AND trade_flow = 'Exports' AND time_period = 2022 GROUP BY product_hs ORDER BY total DESC LIMIT 3"
+ },
+ {
+  "id": "agg-bimts-year",
+  "category": "aggregation",
+  "sql": "SELECT time_period, SUM(observation) AS total FROM dataset_oecd_dsd_bimts_df_bimts_hs2017_2d WHERE trade_flow = 'Exports' GROUP BY time_period ORDER BY time_period"
+ },
+ {
+  "id": "agg-lfs-countries",
+  "category": "aggregation",
+  "sql": "SELECT ref_area, COUNT(*) AS n, AVG(observation) AS mean_obs FROM dataset_oecd_dsd_lfs_df_ialfs_indic GROUP BY ref_area ORDER BY n DESC LIMIT 20"
+ },
+ {
+  "id": "agg-eo-measure",
+  "category": "aggregation",
+  "sql": "SELECT measure, MAX(observation) AS max_obs FROM dataset_oecd_dsd_eo_df_eo GROUP BY measure ORDER BY max_obs DESC LIMIT 20"
+ },
+ {
+  "id": "join-batis-bimts",
+  "category": "join",
+  "sql": "SELECT s.counterpart_area, s.services, g.goods FROM (SELECT counterpart_area, SUM(observation) AS services FROM dataset_oecd_dsd_batis_df_batis WHERE ref_area = 'Germany' AND trade_flow = 'Exports' AND adjustment = 'Reported' AND time_period = 2022 GROUP BY counterpart_area) s JOIN (SELECT counterpart_area, SUM(observation) AS goods FROM dataset_oecd_dsd_bimts_df_bimts_hs2017_2d WHERE ref_area = 'Germany' AND trade_flow = 'Exports' AND time_period = 2022 GROUP BY counterpart_area) g ON s.counterpart_area = g.counterpart_area ORDER BY s.services DESC LIMIT 20"
+ },
+ {
+  "id": "join-eo-lfs",
+  "category": "join",
+  "sql": "SELECT e.ref_area, e.time_period AS eo_year, e.observation AS eo_value, l.time_period AS lfs_period, l.observation AS lfs_value FROM dataset_oecd_dsd_eo_df_eo e JOIN dataset_oecd_dsd_lfs_df_ialfs_indic l ON e.ref_area = l.ref_area WHERE e.ref_area IN ('Spain','France','Italy') AND e.freq = 'Annual' AND e.measure = 'Unemployment rate' AND e.time_period LIKE '2023%' AND l.measure = 'Unemployment rate' AND l.freq = 'Annual' AND l.adjustment = 'Calendar and seasonally adjusted' AND l.time_period LIKE '2023%' LIMIT 1000"
+ },
+ {
+  "id": "join-bimts-self",
+  "category": "join",
+  "sql": "SELECT a.counterpart_area, a.observation AS exports, b.observation AS imports FROM dataset_oecd_dsd_bimts_df_bimts_hs2017_2d a JOIN dataset_oecd_dsd_bimts_df_bimts_hs2017_2d b ON a.ref_area = b.ref_area AND a.counterpart_area = b.counterpart_area AND a.product_hs = b.product_hs AND a.time_period = b.time_period WHERE a.ref_area = 'Italy' AND a.time_period = 2022 AND a.trade_flow = 'Exports' AND b.trade_flow = 'Imports' LIMIT 1000"
+ }
+]

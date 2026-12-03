@@ -215,6 +215,11 @@ class DataStack(Stack):
             ]
         )
         athena_workgroup.node.add_dependency(self.athena_query_results_bucket)
+        ssm.StringParameter(
+            self, "AthenaWorkgroupParam",
+            parameter_name="/data-analyst/athena-workgroup",
+            string_value=athena_workgroup.name
+        )
 
         # Lambda function to automatically create Glue tables when Parquet files are uploaded
         lambda_dir = Path(__file__).parent.parent / "lambda"

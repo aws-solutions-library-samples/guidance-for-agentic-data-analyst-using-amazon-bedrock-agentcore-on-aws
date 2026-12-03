@@ -31,6 +31,4 @@ art
 pillow
 
 # Evaluation
-joblib
 ir-metrics
-rich

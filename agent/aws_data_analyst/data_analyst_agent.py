@@ -1,3 +1,5 @@
+import time
+
 from strands import tool
 from strands.models import BedrockModel
 
@@ -66,6 +68,9 @@ To load a dataset by Dataset-ID into a pandas dataframe, use the following code:
 ```python
 df = query_handler.query_dataset('Dataset-ID', {'dimension-name-1': 'value-1', ... , 'dimension-name-n': 'value-n'})
 ```
+A filter value is matched according to the column type: use a string for text columns and a number for numeric columns
+(e.g. `{'time_period': 2022}` when `time_period` is numeric, never `'2022'`). A list of values matches any of them.
+If a column or value is invalid the call raises an error that lists the available columns.
 """)
 
 
@@ -114,6 +119,7 @@ class DataAnalystAgent:
         self.datasets_db = DatasetsDB()
         self.tool_uses = {}
         self.pending_visualizations = {}
+        self.timeline = []  # Latency timeline of the last request, see stream_async
 
         messages = []
         if history is not None:
@@ -177,10 +183,20 @@ class DataAnalystAgent:
             response_data = {"answer": response_data}
 
         metrics = response.metrics.get_summary()
+        accumulated = metrics.get('accumulated_metrics', {})
         response_data['metrics'] = {
             'agent': {
                 'total_cycles': metrics['total_cycles'],
                 'total_duration': metrics['total_duration'],
+                'input_tokens': metrics['accumulated_usage']['inputTokens'],
+                'output_tokens': metrics['accumulated_usage']['outputTokens'],
+                'model_latency_ms': accumulated.get('latencyMs'),  # Sum of Bedrock model-invocation latencies
+                'tool_usage': {
+                    name: {'call_count': u['execution_stats']['call_count'],
+                           'total_time': u['execution_stats']['total_time']}
+                    for name, u in metrics.get('tool_usage', {}).items()
+                },
+                'timeline': self.timeline,
                 'on_demand_cost': metrics['accumulated_usage']['inputTokens'] * self.cost['on_demand']['input'] + metrics['accumulated_usage']['outputTokens'] * self.cost['on_demand']['output']
             }
         }
@@ -190,6 +206,8 @@ class DataAnalystAgent:
             datasets = []
             for dataset, count in query_metrics['datasets'].items():
                 metadata = self.datasets_loader.load_metadata(dataset)
+                if metadata is None:
+                    continue
                 datasets.append({
                     'key': dataset,
                     'title': metadata['title'],
@@ -204,12 +222,34 @@ class DataAnalystAgent:
         prompt = self.prepare_prompt(message, datasets=datasets)
 
         self.agent.python_repl.clear_state()
+        self.timeline = []
+        t_start = time.perf_counter()
+        t_boundary = t_start
         agent_stream = self.agent.stream_async(prompt)
         async for event in agent_stream:
+            if 'message' in event:
+                # An assistant message completes when the model finishes generating it, a user
+                # message holds the tool results: the time between two messages is therefore model
+                # time (before an assistant message) or tool execution time (before a tool result).
+                now = time.perf_counter()
+                message = event['message']
+                kind = 'llm' if message['role'] == 'assistant' else 'tools'
+                self.timeline.append({
+                    'kind': kind,
+                    'start_ms': (t_boundary - t_start) * 1000,
+                    'end_ms': (now - t_start) * 1000,
+                    'tools': [c['toolUse']['name'] for c in message['content'] if 'toolUse' in c],
+                })
+                t_boundary = now
+
             if 'result' in event:
+                t_result = time.perf_counter()
+                result = self.__post_process_result(event['result'])
+                result['metrics']['agent']['result_event_ms'] = (t_result - t_start) * 1000  # the gap since the last message is framework time
+                result['metrics']['agent']['post_process_ms'] = (time.perf_counter() - t_result) * 1000
                 yield {
                     'msg_type': 'result',
-                    'result': self.__post_process_result(event['result'])
+                    'result': result
                 }
             elif 'message' in event:
                 # Visualizations are streamed after the other tool results of the same batch

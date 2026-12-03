@@ -10,8 +10,8 @@ def get_infrastructure_param(name):
 
 S3_DATA_BUCKET = get_infrastructure_param('data-bucket')
 S3_DATASETS_METADATA = f"s3://{S3_DATA_BUCKET}/metadata/"
-S3_ATHENA_QUERY_RESULTS_BUCKET = get_infrastructure_param('athena-query-results-bucket')
-S3_ATHENA_QUERY_RESULTS = f"s3://{S3_ATHENA_QUERY_RESULTS_BUCKET}"
+# The dataset workgroup enforces the query-results location, encryption and engine version
+ATHENA_WORKGROUP = get_infrastructure_param('athena-workgroup')
 
 AGENT_ARN = get_infrastructure_param('agent-runtime-arn')
 

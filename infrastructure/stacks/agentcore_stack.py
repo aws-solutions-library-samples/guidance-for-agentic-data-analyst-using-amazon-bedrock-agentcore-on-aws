@@ -251,6 +251,9 @@ class AgentCoreStack(Stack):
                 "ATHENA_OUTPUT_LOCATION": data_stack.athena_query_results_bucket.bucket_name,
                 "VERSION_HASH": source_hash,
                 "USER_AGENT_STRING": SOLUTION_USER_AGENT,
+                # Benchmarking only: `cdk deploy -c enableBenchmarkMode=true` (see the Evaluation section of the README)
+                **({"ENABLE_BENCHMARK_MODE": "1"}
+                   if self.node.try_get_context("enableBenchmarkMode") in (True, "true") else {}),
             },
         )
         # Keep the logical ID of the former L1 resource so CloudFormation updates

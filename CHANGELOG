@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Evaluation tooling in one command line (`python -m aws_data_analyst.evaluation`): dataset retrieval, end-to-end agent runs with latency breakdown, cost and LLM-judged answer quality, SQL query latency, paired comparison of runs. Questions, reference answers and SQL corpus in `data/evaluation/`.
+- Latency breakdown in the metrics returned with every answer (`metrics.agent.timeline`, `metrics.query.calls`, `metrics.service`).
+- Optional in-runtime SQL benchmark mode, off by default (`cdk deploy -c enableBenchmarkMode=true`).
+
+### Changed
+- Athena queries run in `datasets-workgroup` (SSM `/data-analyst/athena-workgroup`) instead of the `primary` workgroup.
+
+### Fixed
+- Dataset filters follow the column types of the Glue table (numeric columns, lists, `None`), so the agent's calls no longer fail with `bigint = varchar` or on non-string values.
+- Datasets with qualitative (text) observations, such as the OECD STRI regulatory database, can be queried.
+- An invalid dataset id no longer discards the whole answer.
+
 ## [0.1.0] - 2026-01-13
 
 ### Initial repository
