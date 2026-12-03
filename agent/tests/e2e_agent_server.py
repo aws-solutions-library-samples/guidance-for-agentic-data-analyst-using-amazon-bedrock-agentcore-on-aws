@@ -1,6 +1,6 @@
 """Run the real agent service on http://127.0.0.1:8080, fully offline, for UI end-to-end tests.
 
-AWS is emulated by `offline_aws` (moto + botocore hooks) and the Bedrock LLM is
+AWS is emulated by `offline_aws` (moto + botocore hooks, Athena on an in-process DuckDB) and the Bedrock LLM is
 replaced by `ScriptedModel` replaying `analysis_scenario` on every request, so
 the web UI receives exactly the SSE stream the production service would emit.
 
@@ -23,9 +23,6 @@ from aws_data_analyst.data_analyst_agent_service import app  # noqa: E402
 def scripted_bedrock_model(**_):
     work_dir = tempfile.mkdtemp(prefix="e2e-agent-")
     turns, _code = offline_aws.analysis_scenario(work_dir)
-    # The scenario runs exactly one Athena query: queue one result per request. Never clear
-    # the (shared) queue, otherwise concurrent requests would steal each other's results.
-    offline_aws.queue_athena_result(offline_aws.SCENARIO_ATHENA_COLUMNS, offline_aws.SCENARIO_ATHENA_ROWS)
     return offline_aws.ScriptedModel(turns)
 
 

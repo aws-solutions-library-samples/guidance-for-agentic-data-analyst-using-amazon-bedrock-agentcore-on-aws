@@ -7,10 +7,13 @@ The agent normally talks to SSM, S3, Athena, S3 Vectors and Bedrock. In CI none
 of those exist, so importing this module:
 
 * points every AWS SDK at fake credentials (no request can ever reach real AWS),
-* starts `moto` and seeds it with the SSM parameters / S3 metadata the agent
-  reads at import time (Athena runs on moto as well, with queued results),
-* answers the two calls moto cannot emulate (S3 Vectors `QueryVectors` and the
-  Bedrock embedding `InvokeModel`) through botocore `before-call` hooks. Those
+* starts `moto` and seeds it with the SSM parameters / S3 metadata / Glue tables
+  the agent reads,
+* answers the calls moto cannot emulate (S3 Vectors `QueryVectors`, the Bedrock
+  embedding `InvokeModel`, and Athena) through botocore `before-call` hooks.
+  Athena queries run on an in-process DuckDB database holding the test tables
+  (`register_table`), so the agent's SQL really executes, and results come back
+  as `GetQueryResults` pages or as an Apache Arrow stream. Those
   hooks run *after* botocore has validated and serialized the request against
   the installed service model, so a boto3/botocore bump that breaks the call
   shape still fails.
@@ -44,8 +47,9 @@ import boto3  # noqa: E402
 import botocore.handlers  # noqa: E402
 from botocore.awsrequest import AWSResponse  # noqa: E402
 from botocore.response import StreamingBody  # noqa: E402
+import duckdb  # noqa: E402
+import pyarrow as pa  # noqa: E402
 from moto import mock_aws  # noqa: E402
-from moto.athena.models import QueryResults, athena_backends  # noqa: E402
 from moto.core import DEFAULT_ACCOUNT_ID  # noqa: E402
 
 from strands.models import Model  # noqa: E402
@@ -55,6 +59,8 @@ REGION = "us-east-1"
 DATA_BUCKET = "datasets-test"
 ATHENA_RESULTS_BUCKET = "athena-results-test"
 ATHENA_WORKGROUP = "datasets-workgroup-test"
+ATHENA_DUCKDB_WORKGROUP = "datasets-duckdb-workgroup-test"
+ATHENA_ENGINE_VERSIONS = {ATHENA_WORKGROUP: "Athena engine version 3", ATHENA_DUCKDB_WORKGROUP: "DuckDB"}
 VECTOR_BUCKET = "vectors-test"
 VECTOR_INDEX = "datasets-test"
 EMBEDDING_DIMENSION = 1024
@@ -73,10 +79,17 @@ DATASET_METADATA = {
     ),
 }
 
+SCENARIO_TABLE = "dataset_ons_labour_market_test"
+SCENARIO_COLUMNS = [("observation", "double"), ("time", "string"), ("geography", "string")]
+SCENARIO_ROWS = [(4.5, "2020", "United Kingdom"), (5.1, "2021", "United Kingdom"), (3.9, "2022", "United Kingdom"),
+                 (7.0, "2021", "France")]
+
 SSM_PARAMETERS = {
     "data-bucket": DATA_BUCKET,
     "athena-query-results-bucket": ATHENA_RESULTS_BUCKET,
     "athena-workgroup": ATHENA_WORKGROUP,
+    "athena-duckdb-workgroup": ATHENA_DUCKDB_WORKGROUP,
+    "athena-engine": os.environ.get("TEST_ATHENA_ENGINE", "duckdb"),
     "agent-runtime-arn": f"arn:aws:bedrock-agentcore:{REGION}:{DEFAULT_ACCOUNT_ID}:runtime/test",
     "vectordb_embedder": "nova",
     "vectordb_dimension": str(EMBEDDING_DIMENSION),
@@ -111,11 +124,102 @@ def _fake_invoke_model(params, **_):
     return _ok(), response
 
 
+# Athena on DuckDB: a query runs when it is submitted, the result is kept as an Arrow table
+DUCKDB = duckdb.connect()
+DUCKDB.execute("CREATE SCHEMA datasets; USE datasets")
+QUERIES = {}
+
+
+def _query_id(params):
+    """Athena uses rest-json: the query execution id is in the URL path (/query-executions/<id>[/...])."""
+    return params["url_path"].split("/")[2]
+
+
+def _athena_error(code, message):
+    return AWSResponse(None, 400, {}, None), {"Error": {"Code": code, "Message": message}}
+
+
+def _fake_start_query_execution(params, **_):
+    body = json.loads(params["body"])
+    AWS_CALLS.append(("athena.StartQueryExecution", body))
+    workgroup = body.get("WorkGroup")
+    if workgroup not in ATHENA_ENGINE_VERSIONS:
+        return _athena_error("InvalidRequestException", f"WorkGroup {workgroup} is not found.")
+    query_id = f"query-{len(QUERIES)}"
+    query = {"workgroup": workgroup, "sql": body["QueryString"]}
+    try:
+        cursor = DUCKDB.cursor()  # one cursor per query: requests can run on several threads
+        cursor.execute("USE datasets")  # the query execution context (Database=datasets)
+        query["table"] = cursor.execute(body["QueryString"]).to_arrow_table()
+    except duckdb.Error as e:
+        query["error"] = str(e)
+    QUERIES[query_id] = query
+    return _ok(), {"QueryExecutionId": query_id}
+
+
+def _fake_get_query_execution(params, **_):
+    query_id = _query_id(params)
+    query = QUERIES[query_id]
+    status = {"State": "FAILED", "StateChangeReason": query["error"]} if "error" in query else {"State": "SUCCEEDED"}
+    return _ok(), {"QueryExecution": {
+        "QueryExecutionId": query_id, "Query": query["sql"], "Status": status, "WorkGroup": query["workgroup"],
+        "EngineVersion": {"EffectiveEngineVersion": ATHENA_ENGINE_VERSIONS[query["workgroup"]]},
+        "Statistics": {"EngineExecutionTimeInMillis": 1, "TotalExecutionTimeInMillis": 2, "DataScannedInBytes": 0},
+    }}
+
+
+def _text(value):
+    return None if value is None else str(value)
+
+
+def _fake_get_query_results(params, **_):
+    table = QUERIES[_query_id(params)]["table"]
+    start = int(params["query_string"].get("NextToken") or 0)
+    page = table.slice(start, 1000 if start else 999).to_pylist()  # the first page also holds the header row
+    rows = [{"Data": [{"VarCharValue": name} for name in table.column_names]}] if not start else []
+    rows += [{"Data": [{} if (v := _text(r[c])) is None else {"VarCharValue": v} for c in table.column_names]} for r in page]
+    response = {"ResultSet": {"Rows": rows, "ResultSetMetadata": {"ColumnInfo": [
+        {"Name": f.name, "Type": str(f.type)} for f in table.schema]}}}
+    if start + len(page) < table.num_rows:
+        response["NextToken"] = str(start + len(page))
+    return _ok(), response
+
+
+def _fake_get_query_result_stream(params, **_):
+    query = QUERIES[_query_id(params)]
+    if query["workgroup"] != ATHENA_DUCKDB_WORKGROUP:
+        return _athena_error("InvalidRequestException", "GetQueryResultStream requires managed query results.")
+    sink = pa.BufferOutputStream()
+    with pa.ipc.new_stream(sink, query["table"].schema) as writer:
+        writer.write_table(query["table"], max_chunksize=1000)
+    data = sink.getvalue().to_pybytes()
+    return _ok(), {"Body": StreamingBody(io.BytesIO(data), len(data)), "ContentType": "application/vnd.apache.arrow.stream"}
+
+
+def _fake_stop_query_execution(params, **_):
+    return _ok(), {}
+
+
+def register_table(name, columns, rows=()):
+    """Create the dataset table `name` (in the Glue catalog and in DuckDB). columns: [(name, glue_type)]."""
+    duckdb_types = {"string": "VARCHAR", "double": "DOUBLE", "bigint": "BIGINT", "int": "INTEGER", "boolean": "BOOLEAN"}
+    boto3.client("glue", region_name=REGION).create_table(DatabaseName="datasets", TableInput={
+        "Name": name, "StorageDescriptor": {"Columns": [{"Name": c, "Type": t} for c, t in columns]}})
+    DUCKDB.execute(f"CREATE TABLE datasets.{name} ({', '.join(f'{c} {duckdb_types[t]}' for c, t in columns)})")
+    if rows:
+        DUCKDB.executemany(f"INSERT INTO datasets.{name} VALUES ({', '.join('?' for _ in columns)})", list(rows))
+
+
 # BUILTIN_HANDLERS are copied into every botocore session created afterwards,
 # including sessions created internally by s3fs / strands / bedrock-agentcore.
 botocore.handlers.BUILTIN_HANDLERS.extend([
     ("before-call.s3vectors.QueryVectors", _fake_query_vectors),
     ("before-call.bedrock-runtime.InvokeModel", _fake_invoke_model),
+    ("before-call.athena.StartQueryExecution", _fake_start_query_execution),
+    ("before-call.athena.GetQueryExecution", _fake_get_query_execution),
+    ("before-call.athena.GetQueryResults", _fake_get_query_results),
+    ("before-call.athena.GetQueryResultStream", _fake_get_query_result_stream),
+    ("before-call.athena.StopQueryExecution", _fake_stop_query_execution),
 ])
 
 
@@ -138,38 +242,12 @@ def _seed_aws():
         Body=json.dumps(DATASET_METADATA).encode(),
     )
 
-    # The Athena workgroup and the Glue table describing the dataset (column types drive the query filters)
-    boto3.client("athena", region_name=REGION).create_work_group(
-        Name=ATHENA_WORKGROUP,
-        Configuration={"ResultConfiguration": {"OutputLocation": f"s3://{ATHENA_RESULTS_BUCKET}/"},
-                       "EnforceWorkGroupConfiguration": True},
-    )
-    glue = boto3.client("glue", region_name=REGION)
-    glue.create_database(DatabaseInput={"Name": "datasets"})
-    glue.create_table(DatabaseName="datasets", TableInput={
-        "Name": "dataset_ons_labour_market_test",
-        "StorageDescriptor": {"Columns": [
-            {"Name": "observation", "Type": "double"},
-            {"Name": "time", "Type": "string"},
-            {"Name": "geography", "Type": "string"},
-        ]},
-    })
+    # The dataset table of the scenario (its Glue column types drive the query filters)
+    boto3.client("glue", region_name=REGION).create_database(DatabaseInput={"Name": "datasets"})
+    register_table(SCENARIO_TABLE, SCENARIO_COLUMNS, SCENARIO_ROWS)
 
 
 _seed_aws()
-
-
-def queue_athena_result(columns, rows):
-    """Queue the rows returned by the next Athena query (first row is the header, as in real Athena)."""
-    to_row = lambda values: {"Data": [{"VarCharValue": str(v)} for v in values]}  # noqa: E731
-    athena_backends[DEFAULT_ACCOUNT_ID][REGION].query_results_queue.append(QueryResults(
-        rows=[to_row(columns)] + [to_row(r) for r in rows],
-        column_info=[{"Name": c, "Type": "varchar"} for c in columns],
-    ))
-
-
-def clear_athena_results():
-    athena_backends[DEFAULT_ACCOUNT_ID][REGION].query_results_queue.clear()
 
 
 # --- 4. Deterministic LLM ------------------------------------------------------
@@ -229,8 +307,6 @@ class ScriptedModel(Model):
 # --- 5. Shared end-to-end analysis scenario -----------------------------------
 SCENARIO_INTERMEDIATE_TEXT = "Let me look for more datasets."
 SCENARIO_ANSWER = "The unemployment rate peaked at 5.1% in 2021."
-SCENARIO_ATHENA_COLUMNS = ["time", "observation"]
-SCENARIO_ATHENA_ROWS = [["2020", "4.5"], ["2021", "5.1"], ["2022", "3.9"]]
 
 
 def analysis_scenario(work_dir):
@@ -238,7 +314,7 @@ def analysis_scenario(work_dir):
     agentic dataset search, sandboxed pandas analysis over Athena, a Plotly chart,
     a matplotlib/seaborn image and a final JSON answer.
 
-    Call `queue_athena_result(SCENARIO_ATHENA_COLUMNS, SCENARIO_ATHENA_ROWS)` before running it.
+    The Athena query reads SCENARIO_TABLE.
     """
     chart_path = os.path.join(str(work_dir), "chart.json")
     image_path = os.path.join(str(work_dir), "chart.png")

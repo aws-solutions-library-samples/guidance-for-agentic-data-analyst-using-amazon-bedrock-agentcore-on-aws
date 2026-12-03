@@ -16,11 +16,14 @@
     - [1. Coding Agent over Tool-Calling Agent](#1-coding-agent-over-tool-calling-agent)
     - [2. Agentic Search over Naïve RAG](#2-agentic-search-over-naïve-rag)
     - [3. Self-Explanatory Data via Parquet Dictionary Encoding](#3-self-explanatory-data-via-parquet-dictionary-encoding)
+    - [4. Athena, Powered by DuckDB, with Arrow Results](#4-athena-powered-by-duckdb-with-arrow-results)
   - [Prerequisites](#prerequisites)
   - [Deployment Steps](#deployment-steps)
   - [Deployment Validation](#deployment-validation)
   - [Adding Your Own Datasets](#adding-your-own-datasets)
+  - [Athena Engine](#athena-engine)
   - [Local Development](#local-development)
+    - [Query the Datasets from a Local DuckDB](#query-the-datasets-from-a-local-duckdb)
     - [Run the Agent Locally](#run-the-agent-locally)
     - [Run the UI Locally](#run-the-ui-locally)
     - [Continuous Integration](#continuous-integration)
@@ -30,6 +33,7 @@
     - [Evaluation data](#evaluation-data)
     - [Comparing two versions](#comparing-two-versions)
     - [Dataset search](#dataset-search)
+    - [Engine comparison](#engine-comparison)
     - [Model comparison](#model-comparison)
   - [Next Steps](#next-steps)
   - [Cleanup](#cleanup)
@@ -39,7 +43,7 @@
 ## Overview
 Organizations often manage hundreds of datasets across their data lakes, making it difficult for analysts to discover which datasets contain the information they need. Traditional keyword-based search falls short when users don't know the exact terminology or structure of available data. This creates a bottleneck where valuable data remains underutilized simply because it's hard to find.
 
-This guidance provides a scalable approach for deploying a Data Analyst Agent that can query hundreds of datasets hosted on **Amazon Athena**. Built on the **Strands Agents** framework and the **[Strands Code Agent](https://pypi.org/project/strands-code-agent/)** library, and deployed on **AWS AgentCore**, the agent leverages semantic search powered by **Amazon S3 Vectors** to automatically identify and retrieve the most relevant datasets based on user queries.
+This guidance provides a scalable approach for deploying a Data Analyst Agent that can query hundreds of datasets hosted on **Amazon Athena, powered by DuckDB** (Preview). Built on the **Strands Agents** framework and the **[Strands Code Agent](https://pypi.org/project/strands-code-agent/)** library, and deployed on **AWS AgentCore**, the agent leverages semantic search powered by **Amazon S3 Vectors** to automatically identify and retrieve the most relevant datasets based on user queries.
 
 For each new dataset added to the system, the admin must upload two files:
 1. A **Parquet file** with the raw data, which initialises the corresponding Athena table.
@@ -59,7 +63,7 @@ The sample datasets used in this guidance are sourced from the [UK Office for Na
 
 ### Cost
 
-You are responsible for the cost of the AWS services used while running this Guidance. As of January 2026, the cost for running this Guidance with the default settings in the US East (N. Virginia) is approximately $32.26 per month for processing 1,000 queries.
+You are responsible for the cost of the AWS services used while running this Guidance. As of December 2026, the cost for running this Guidance with the default settings in the US East (N. Virginia) is approximately $27.50 per month for processing 1,000 queries.
 
 We recommend creating a [Budget](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html) through [AWS Cost Explorer](https://aws.amazon.com/aws-cost-management/aws-cost-explorer/) to help manage costs. Prices are subject to change. For full details, refer to the pricing webpage for each AWS service used in this Guidance.
 
@@ -72,7 +76,7 @@ The following table provides a sample cost breakdown for deploying this Guidance
 | Amazon Bedrock foundation model (Anthropic Claude Haiku 5.5) | 1,000 Agent invocations per month  | $ 7.02 |
 | Amazon Bedrock AgentCore runtime | 1,000 sessions per month | $ 14.06 |
 | AWS Lambda | 317 dataset ingestion per month | $ 6.03 |
-| Amazon Athena | 1000 requests per month | $ 4.88 |
+| Amazon Athena, powered by DuckDB | 1,000 agent answers per month (about 3 queries each, measured) | $ 0.12 |
 | Amazon Simple Storage Service (S3) | 1 GB per month | $ 0.16 |
 | Amazon CloudFront | 1000 requests per month | $ 0.11 |
 
@@ -90,11 +94,11 @@ From that point on, the dataset is both queryable and discoverable by the agent.
 
 ### Query Flow
 
-A user signs in to the React web app (served behind Amazon CloudFront with AWS WAF and authenticated by Amazon Cognito) and asks a question in plain English. The web app invokes the agent on Amazon Bedrock AgentCore. The agent searches the relevant datasets from the S3 Vectors index, then reasons through the question by writing and executing Python code. It calls Athena (in the `datasets-workgroup` workgroup, which enforces the results location and encryption) to fetch data, joins datasets in pandas, generates a chart, and streams the final answer back to the UI.
+A user signs in to the React web app (served behind Amazon CloudFront with AWS WAF and authenticated by Amazon Cognito) and asks a question in plain English. The web app invokes the agent on Amazon Bedrock AgentCore. The agent searches the relevant datasets from the S3 Vectors index, then reasons through the question by writing and executing Python code. It queries Athena, powered by DuckDB, either loading a filtered dataset or running its own SQL (aggregations and joins across datasets), receives the results as Apache Arrow, finishes the analysis in pandas, generates a chart, and streams the final answer back to the UI.
 
 ## Design Decisions
 
-Three architectural choices distinguish this solution from a generic RAG-over-tables pattern.
+Four architectural choices distinguish this solution from a generic RAG-over-tables pattern.
 
 ### 1. Coding Agent over Tool-Calling Agent
 
@@ -121,6 +125,12 @@ We replace codes with human-readable labels at ingestion time. The obvious objec
 
 Self-explanatory data is essentially free in Parquet, and expensive in CSV.
 
+### 4. Athena, Powered by DuckDB, with Arrow Results
+
+An agent issues many short queries while it explores the data, so the fixed cost of each query matters more than raw scan speed. The agent runs its queries on [Amazon Athena, powered by DuckDB](https://docs.aws.amazon.com/athena/latest/ug/use-duckdb.html) and reads the results with `GetQueryResultStream` as one Apache Arrow stream, with typed columns, instead of paging through text rows 1,000 at a time. On the guidance's query corpus, measured inside the agent runtime, this makes queries 1.7 times faster (median 2.6 s to 1.3 s; 3.2 s to 1.3 s for a 10,000-row lookup, where most of the saving is the result transfer) and 3.6 times cheaper (compute billed per millisecond instead of a 10 MB minimum of data scanned). The agent can also run its own read-only SQL, in the DuckDB dialect, to push filters, aggregations and joins into the query instead of loading whole datasets into pandas: a question that needed 32 sequential dataset loads now takes 3 or 4 queries. The LLM remains most of the answer time, so the median time to answer is unchanged (about 22 s); see [Engine comparison](#engine-comparison).
+
+Athena engine version 3 remains available: one SSM parameter switches the engine, see [Athena Engine](#athena-engine).
+
 ## Prerequisites
 - AWS CLI configured with appropriate permissions
 - Docker installed and running
@@ -132,6 +142,8 @@ Self-explanatory data is essentially free in Parquet, and expensive in CSV.
   ```
 
 **Note:** This solution has been tested in the us-east-1 region but should work in other regions where all required services (Amazon Bedrock with the specified models, AgentCore, S3 Vectors, Athena, etc.) are available. Verify service availability in your target region before deployment. Web Application Firewall (WAF) will always be deployed to us-east-1 region.
+
+**Athena, powered by DuckDB (Preview)** is available in us-east-1, us-east-2, us-west-2, eu-west-1 and ap-northeast-1. In other Regions, deploy with `cdk deploy --all -c athenaEngine=v3`. The first DuckDB workgroup in an account creates the service-linked role `AWSServiceRoleForAmazonAthena`, so the deploying credentials need `iam:CreateServiceLinkedRole` (the default CDK deployment role has it), or an administrator can create the role once with `aws iam create-service-linked-role --aws-service-name ops.athena.amazonaws.com`.
 
 ## Deployment Steps
 
@@ -168,7 +180,7 @@ Self-explanatory data is essentially free in Parquet, and expensive in CSV.
 
 ## Deployment Validation
 After a successful CDK deployment, on the CloudFormation page of the AWS console you should see four stacks:
-* `DataStack`: ingestion S3 bucket, ingestion Lambdas, Athena datasets database and `datasets-workgroup` workgroup, S3 Vectors bucket and index.
+* `DataStack`: ingestion S3 bucket, ingestion Lambdas, Athena datasets database, the `datasets-duckdb-workgroup` (DuckDB) and `datasets-workgroup` (engine version 3) workgroups, S3 Vectors bucket and index.
 * `AgentCoreStack`: ECR repository, CodeBuild project that builds and pushes the agent container, Amazon Bedrock AgentCore runtime resource, and IAM execution role.
 * `WebAppStack`: Amazon Cognito user pool, S3 bucket for the React build, and CloudFront distribution.
 * `WafStack`: AWS WAF web ACL attached to CloudFront (deployed in us-east-1).
@@ -240,7 +252,47 @@ pq.write_table(pa.Table.from_pandas(df), "data.parquet", compression="snappy")
 
 Parquet's dictionary encoding stores each unique label exactly once, so expanding codes to full labels costs almost nothing on disk.
 
+## Athena Engine
+
+The agent reads the engine from the SSM parameter `/data-analyst/athena-engine`:
+
+| Value | Engine | Workgroup | Results | SQL dialect |
+| --- | --- | --- | --- | --- |
+| `duckdb` (default in the Preview Regions) | Athena, powered by DuckDB | `datasets-duckdb-workgroup` | Managed query results, read as Apache Arrow | DuckDB |
+| `v3` | Athena engine version 3 | `datasets-workgroup` | The query-results bucket, read with `GetQueryResults` | Trino |
+
+To switch engine without a redeployment, change the parameter. New agent sessions use the new value:
+```bash
+aws ssm put-parameter --name /data-analyst/athena-engine --value v3 --overwrite
+```
+The next `cdk deploy` resets the parameter to the `athenaEngine` context value (`-c athenaEngine=v3|duckdb`).
+
+Both engines read the same AWS Glue tables, so switching needs no data migration. Points to keep in mind with the DuckDB engine (Preview):
+- Tables in Amazon S3 locations registered with AWS Lake Formation are not supported.
+- Managed query results are kept for 24 hours, encrypted with an AWS owned key.
+- The agent's SQL is checked before it runs: one read-only statement (`SELECT`, `WITH`, `DESCRIBE`, `SUMMARIZE`...), on tables only (no `read_parquet` or `s3://` paths), and at most 10,000 rows are returned. The IAM role of the agent cannot write to the Glue catalog.
+- Pricing: DuckDB queries are billed for the compute they use (DPU-hours, per millisecond with a 100 ms minimum), engine version 3 queries for the data they scan (10 MB minimum). See [Amazon Athena pricing](https://aws.amazon.com/athena/pricing/).
+
 ## Local Development
+
+### Query the Datasets from a Local DuckDB
+
+With the [Athena extension for DuckDB](https://docs.aws.amazon.com/athena/latest/ug/connect-with-duckdb-extension.html) you can prototype the agent's SQL in a local DuckDB session (DuckDB 2.0.1) and run it on the deployed workgroup, joining the results with local data:
+```python
+import duckdb  # pip install duckdb==2.0.1
+
+con = duckdb.connect()
+con.execute("CREATE EXTENSION REPOSITORY IF NOT EXISTS aws.amazon.com")
+con.execute("INSTALL athena FROM aws.amazon.com")
+con.execute("LOAD athena FROM aws.amazon.com")
+con.execute("CREATE SECRET athena_creds (TYPE aws, PROVIDER credential_chain, REGION 'us-east-1', REFRESH 'auto')")
+con.execute("ATTACH 'athena://us-east-1/datasets-duckdb-workgroup' AS ath (TYPE athena, Secret 'athena_creds')")
+
+con.sql("""SELECT ref_area, observation FROM ath.datasets.dataset_oecd_dsd_eo_df_eo
+           WHERE measure = 'Gross domestic product, volume, growth' AND freq = 'Annual' AND time_period = '2026'
+           ORDER BY observation DESC LIMIT 5""").show()
+```
+The secret uses the default credential chain. If your profile gets its credentials from a `credential_process`, export them first, for example with `eval $(aws configure export-credentials --format env)`. On Athena each query runs as a single statement: write prototypes as self-contained statements (CTEs instead of temporary tables).
 
 ### Run the Agent Locally
 ```bash
@@ -270,7 +322,7 @@ The [CI workflow](.github/workflows/ci.yml) runs on every pull request (includin
 | Job | What it checks |
 | --- | --- |
 | UI - type-check & build | `tsc` on the web app and `vite build` |
-| Agent - dependencies & service tests | pinned `agent/requirements.txt` resolves, and the agent service streams a full analysis (dataset search, sandboxed pandas over Athena, Plotly and matplotlib charts) over `/invocations` |
+| Agent - dependencies & service tests | pinned `agent/requirements.txt` resolves, and the agent service streams a full analysis (dataset search, sandboxed pandas over Athena, Plotly and matplotlib charts) over `/invocations`. Athena is emulated on an in-process DuckDB, so the agent's SQL really runs |
 | Agent - container image (ARM64) | the AgentCore image builds and imports its runtime dependencies |
 | E2E - UI (Playwright) & full stack | the built UI: Cognito sign-in and password change, SigV4-signed AgentCore invocation, rendering of every agent event, and a full-stack run against the real agent service |
 | Infrastructure - CDK synth & cdk-nag | all stacks synthesize and pass the `AwsSolutions` checks |
@@ -304,7 +356,7 @@ python -m aws_data_analyst.evaluation --help
 | --- | --- | --- |
 | `retrieval` | Dataset search: mean reciprocal rank, recall@3 and query latency per embedding model | Development vector index (S3 Vectors) |
 | `agent` | End-to-end answers: latency split into LLM, Athena, agent start-up and the rest; model cycles; Athena calls and failures; tokens and cost; answer quality scored by an LLM judge against reference answers | The deployed AgentCore runtime, as the web app uses it |
-| `sql` | Latency of the Athena query path (submit, wait, engine time, result fetch, DataFrame conversion), with no LLM | The deployed runtime, measured from inside it |
+| `sql` | Latency, cost and result equality of the Athena query path (submit, wait, engine time, result fetch, DataFrame conversion), with no LLM, for one or more engine and result-format variants | The deployed runtime, measured from inside it |
 | `references` | Computes the expected answers of the questions | Athena |
 | `report`, `compare` | Markdown tables from a results file, and a paired before/after comparison | Local files |
 
@@ -325,6 +377,9 @@ python -m aws_data_analyst.evaluation agent --label my-run --repetitions 3 --wor
 # Query latency: 20 shuffled passes over the SQL corpus after 2 warm-up passes
 python -m aws_data_analyst.evaluation sql --label my-run --repetitions 20 --warmup 2
 python -m aws_data_analyst.evaluation sql --label my-run --concurrency 10 --repetitions 5 --only pl- agg- join-
+
+# Engines and result formats measured in the same interleaved passes, one results file per variant
+python -m aws_data_analyst.evaluation sql --label engines --variant v3:rows --variant duckdb:rows --variant duckdb:arrow
 ```
 
 The `sql` command needs the runtime to accept benchmark requests, which is off by default. Deploy once with `cdk deploy AgentCoreStack -c enableBenchmarkMode=true`, and redeploy without the flag to switch it off.
@@ -344,7 +399,7 @@ Everything is in `data/evaluation/`:
 | `questions.json` | Natural-language questions for the `agent` command: ONS and OECD, small to 600 MB datasets, lookups, aggregations, multi-series and charts. Each lists the datasets expected to answer it. |
 | `references/<question-id>.py`, `references.json` | A short pandas/SQL script per question that computes the expected answer, and its stored output. Questions without a script are run but not scored. |
 | `retrieval_queries.json` | Short queries and their expected datasets for the `retrieval` command (the datasets of `questions.json` are added). |
-| `sql_queries.json` | The SQL corpus of the `sql` command: point lookups in the form the agent generates, scans, aggregations and joins. |
+| `sql_queries.json` | The SQL corpus of the `sql` command: point lookups in the form the agent generates, scans, aggregations and joins, in SQL valid on both engines. |
 
 To add a question, append it to `questions.json` and write `references/<id>.py` (it receives `query_handler` and `sql(query)` and prints the expected answer), then run the `references` command.
 
@@ -370,9 +425,31 @@ Keep the question and query files, the model and the prompt unchanged between th
 
 These replace the figures of earlier versions, which came from a smaller index and ONS-only queries. The latency is the embedding plus the vector search, measured from a laptop.
 
+### Engine comparison
+
+`sql --variant` measures the Athena engines and result formats in the same interleaved passes, inside the runtime. Results of 20 passes over the 30 queries of `sql_queries.json` (median milliseconds):
+
+| Variant | All queries | 10,000-row results | ≤ 100-row results | Result transfer, 10,000 rows | Athena cost per query |
+| --- | --- | --- | --- | --- | --- |
+| Engine version 3, `GetQueryResults` (previous default) | 2,554 | 3,210 | 1,565 | 2,046 | $0.000165 |
+| DuckDB, `GetQueryResults` | 3,254 | 3,947 | 1,329 | 2,744 | |
+| DuckDB, Apache Arrow `GetQueryResultStream` (default) | 1,274 | 1,261 | 1,281 | 122 | $0.000046 |
+
+21 of the 30 queries return identical rows on both engines; the other 9 use `LIMIT` without `ORDER BY` and return the same number of rows.
+
+End to end (26 questions, 3 repetitions, Claude Opus 5.5, warm sessions):
+
+| Configuration | Median time to answer (s) | Athena time per answer, mean (s) | Mean score |
+| --- | --- | --- | --- |
+| Engine version 3, dataset loads in pandas (previous version) | 21.9 | 4.5 | 84% |
+| Engine version 3, agent SQL | 24.5 | 4.6 | 83% |
+| DuckDB + Arrow, agent SQL (default) | 21.8 | 3.3 | 83% |
+
+With agent SQL, the queries return small results (median 14 rows), so the Arrow transfer saving matters less than in the SQL benchmark, and the agent issues more, smaller queries for simple lookups. The largest gains are on questions that previously loaded many datasets one by one.
+
 ### Model comparison
 
-`agent --model <id>` (repeatable) runs the same questions on several models and reports each one. Results of one run of the 26 questions per model on the deployed agent (22 questions have a reference answer; the score is the LLM judge's mean over them, and one run per question is noisy, a few points either way):
+`agent --model <id>` (repeatable) runs the same questions on several models and reports each one. Results of one run of the 26 questions per model on the deployed agent, measured with Athena engine version 3 before the DuckDB engine and agent SQL were added (22 questions have a reference answer; the score is the LLM judge's mean over them, and one run per question is noisy, a few points either way):
 
 | Model | Median time to answer (s) | p90 (s) | Mean cost per answer ($) | Mean score |
 | --- | --- | --- | --- | --- |

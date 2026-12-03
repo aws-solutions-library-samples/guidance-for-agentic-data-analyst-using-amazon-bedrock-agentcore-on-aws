@@ -41,6 +41,9 @@ def main():
     p.add_argument('--warmup', type=int, default=2)
     p.add_argument('--concurrency', type=int, default=1)
     p.add_argument('--only', nargs='*', help="query id prefixes")
+    p.add_argument('--variant', action='append',
+                   help="engine:result_format to measure, repeatable, e.g. v3:rows duckdb:rows duckdb:arrow "
+                        "(default: the configured engine and its result format). Each variant gets its own results file")
 
     p = commands.add_parser('report', help="markdown report of a results file")
     p.add_argument('path')
@@ -66,10 +69,11 @@ def main():
     elif args.command == 'sql':
         from aws_data_analyst.evaluation.report import report
         from aws_data_analyst.evaluation.sql_benchmark import run_sql_benchmark
-        path = run_sql_benchmark(args.label, args.repetitions, args.warmup, args.concurrency, args.only)
-        markdown = report(path)
-        path.with_suffix('.md').write_text(markdown + '\n')
-        print(markdown)
+        for path in run_sql_benchmark(args.label, args.repetitions, args.warmup, args.concurrency, args.only,
+                                      variants=args.variant):
+            markdown = f"# {path.stem}\n\n" + report(path)
+            path.with_suffix('.md').write_text(markdown + '\n')
+            print(markdown)
     elif args.command == 'report':
         from aws_data_analyst.evaluation.report import report
         print(report(args.path))

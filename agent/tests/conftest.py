@@ -16,9 +16,3 @@ def pytest_unconfigure(config):
 def aws_calls():
     offline_aws.AWS_CALLS.clear()
     return offline_aws.AWS_CALLS
-
-
-@pytest.fixture
-def athena_results():
-    yield offline_aws.queue_athena_result
-    offline_aws.clear_athena_results()

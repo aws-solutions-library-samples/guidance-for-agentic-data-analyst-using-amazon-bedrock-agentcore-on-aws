@@ -10,7 +10,7 @@ strands-agents
 strands-code-agent
 bedrock-agentcore
 aws-opentelemetry-distro>=0.10.1
-boto3
+boto3>=1.44.0  # Athena GetQueryResultStream (Apache Arrow results)
 json_repair
 jinja2
 print-color
@@ -19,6 +19,7 @@ s3fs
 # Used by the Agent for the data-analysis code
 numpy
 pandas
+pyarrow
 matplotlib
 seaborn
 

@@ -1,4 +1,5 @@
 import json
+import re
 import threading
 import time
 from collections import Counter
@@ -6,12 +7,13 @@ from collections import Counter
 import s3fs
 
 from aws_data_analyst.infrastructure import S3_DATASETS_METADATA
-from aws_data_analyst.athena_query import athena_query
+from aws_data_analyst.athena_query import athena_query, run_sql, table_name_of
 
 
 S3 = s3fs.S3FileSystem()
 
-LIMIT_RESULTS = 10000
+LIMIT_RESULTS = 10000  # Rows returned to the agent by one call
+TABLE_NAME = re.compile(r"\bdataset_[a-z0-9_]+", re.IGNORECASE)
 MAX_CALL_RECORDS = 50  # Per-call latency records returned with the answer
 
 
@@ -47,6 +49,14 @@ class CloudDatasetLoader:
         
         return metadata
 
+    def dataset_of_table(self, table_name):
+        """Dataset-ID of a table name (dataset_<namespace>_<id>), or None if unknown."""
+        table_name = table_name.lower()
+        for dataset_id in list(self.metadata):
+            if table_name_of(dataset_id) == table_name:
+                return dataset_id
+        return None
+
 
 class CloudQueryHandler:
     def __init__(self) -> None:
@@ -63,17 +73,32 @@ class CloudQueryHandler:
         }
 
     def query_dataset(self, dataset_id, dimension_filters=None):
+        """Load one dataset, filtered on its dimensions (at most LIMIT_RESULTS rows)."""
+        return self._call({'dataset_id': dataset_id}, [dataset_id],
+                          lambda stats: athena_query(dataset_id, dimension_filters=dimension_filters, limit=LIMIT_RESULTS, stats=stats))
+
+    def run_sql(self, sql):
+        """Run one read-only SQL statement on the dataset tables (at most LIMIT_RESULTS rows are returned)."""
+        tables = sorted({t.lower() for t in TABLE_NAME.findall(sql)})
+        df = self._call({'dataset_id': 'sql', 'tables': tables}, tables,
+                        lambda stats: run_sql(sql, max_rows=LIMIT_RESULTS, stats=stats))
+        if df.attrs.get('truncated'):
+            print(f"WARNING: the result has more than {LIMIT_RESULTS} rows and was truncated: "
+                  "filter or aggregate in SQL to get a smaller result.")
+        return df
+
+    def _call(self, record, datasets, query):
         start = time.time()
-        stats = {'dataset_id': dataset_id, 'started_at': start}
+        stats = dict(record, started_at=start)
         try:
-            df = athena_query(dataset_id, dimension_filters=dimension_filters, limit=LIMIT_RESULTS, stats=stats)
-            self.datasets[dataset_id] += 1  # only datasets that were actually loaded are reported to the user
+            df = query(stats)
+            for dataset in datasets:  # only datasets that were actually read are reported to the user
+                self.datasets[dataset] += 1
         except Exception as e:
             # Failures before the query reaches Athena (invalid filter...) have no Athena stats
             stats.setdefault('error', f"{type(e).__name__}: {e}")
             raise
         finally:
-            query_latency = time.time() - start
-            self.latencies.append(query_latency)
+            self.latencies.append(time.time() - start)
             self.calls.append(stats)
         return df

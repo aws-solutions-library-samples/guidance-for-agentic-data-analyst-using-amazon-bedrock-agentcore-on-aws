@@ -15,8 +15,8 @@ import pytest
 from starlette.testclient import TestClient
 
 from offline_aws import (
-    DATASET_KEY, DATASET_METADATA, EMBEDDING_DIMENSION, SCENARIO_ANSWER, SCENARIO_ATHENA_COLUMNS,
-    SCENARIO_ATHENA_ROWS, SCENARIO_INTERMEDIATE_TEXT, VECTOR_BUCKET, VECTOR_INDEX, ScriptedModel,
+    DATASET_KEY, DATASET_METADATA, EMBEDDING_DIMENSION, SCENARIO_ANSWER,
+    SCENARIO_INTERMEDIATE_TEXT, VECTOR_BUCKET, VECTOR_INDEX, ScriptedModel,
     analysis_scenario,
 )
 
@@ -54,7 +54,7 @@ def test_solution_user_agent_is_registered(service):
     assert SOLUTION_UA in (session._session.user_agent_extra or "")
 
 
-def test_invocation_streams_full_analysis(client, monkeypatch, tmp_path, athena_results, aws_calls):
+def test_invocation_streams_full_analysis(client, monkeypatch, tmp_path, aws_calls):
     from aws_data_analyst import data_analyst_agent
 
     turns, analysis_code = analysis_scenario(tmp_path)
@@ -66,7 +66,6 @@ def test_invocation_streams_full_analysis(client, monkeypatch, tmp_path, athena_
         return model
 
     monkeypatch.setattr(data_analyst_agent, "BedrockModel", fake_bedrock_model)
-    athena_results(SCENARIO_ATHENA_COLUMNS, SCENARIO_ATHENA_ROWS)
 
     with client.stream("POST", "/invocations", json={
         "message": "What was the highest unemployment rate?",
@@ -219,3 +218,16 @@ def test_visualization_batched_with_the_code_that_writes_it(client, monkeypatch,
     # A missing file is reported without aborting the analysis.
     assert any(e.get("msg_type") == "text" and "Could not load visualization" in e["text"] for e in events), events
     assert events[-1]["msg_type"] == "result"
+
+
+@pytest.mark.parametrize("text,answer,supported", [
+    ('{"answer": "42", "supported_by_data": true}', "42", True),
+    ('Plain text answer', "Plain text answer", None),
+    ('{"answer": "draft"} {"answer": "final", "supported_by_data": false}', "final", False),
+    ('[1, 2]', "[1, 2]", None),
+])
+def test_final_answer_parsing(text, answer, supported):
+    from aws_data_analyst.data_analyst_agent import parse_answer
+
+    data = parse_answer(text)
+    assert data["answer"] == answer and data.get("supported_by_data") == supported

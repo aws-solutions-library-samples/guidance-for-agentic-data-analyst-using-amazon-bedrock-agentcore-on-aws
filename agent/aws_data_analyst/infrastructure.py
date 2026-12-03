@@ -10,8 +10,13 @@ def get_infrastructure_param(name):
 
 S3_DATA_BUCKET = get_infrastructure_param('data-bucket')
 S3_DATASETS_METADATA = f"s3://{S3_DATA_BUCKET}/metadata/"
-# The dataset workgroup enforces the query-results location, encryption and engine version
-ATHENA_WORKGROUP = get_infrastructure_param('athena-workgroup')
+# Athena engine used by the agent ("duckdb" or "v3") and the workgroup of each engine.
+# The workgroups enforce the query-results configuration and the engine version.
+ATHENA_ENGINE = get_infrastructure_param('athena-engine')
+ATHENA_WORKGROUPS = {
+    'v3': get_infrastructure_param('athena-workgroup'),
+    'duckdb': get_infrastructure_param('athena-duckdb-workgroup'),
+}
 
 AGENT_ARN = get_infrastructure_param('agent-runtime-arn')
 

@@ -23,6 +23,7 @@ from aws_data_analyst.datasets_db import DatasetsDB
 from aws_data_analyst.dataset_search_tool import DatasetSearch
 from aws_data_analyst.bedrock_models import MODELS, DEFAULT_MODEL_ID, DEFAULT_TEMPERATURE
 from aws_data_analyst.cloud_datasets import CloudDatasetLoader
+from aws_data_analyst.infrastructure import ATHENA_ENGINE
 
 
 DATASET_RETRIEVAL_TOPK = 3
@@ -57,20 +58,39 @@ Pay attention to these guidelines:
 - If asked for a given age, provide information from the closest age-band containing this age in the dataset.
 """
 
+SQL_DIALECTS = {
+    'duckdb': """The SQL dialect is DuckDB (Amazon Athena, powered by DuckDB). Useful DuckDB features: `GROUP BY ALL`, `QUALIFY`,
+`PIVOT`, `TRY_CAST`, `DESCRIBE <table>` (columns and types) and `SUMMARIZE <table>` (column statistics).
+Times are in UTC.""",
+    'v3': """The SQL dialect is Trino (Amazon Athena engine version 3).""",
+}
+
 QUERY_HANDLER_TOOLKIT = Toolkit(
     libraries=['aws_data_analyst.cloud_datasets', 'scipy'],
     initialization_code="""
 from aws_data_analyst.cloud_datasets import CloudQueryHandler
 query_handler = CloudQueryHandler()
 """,
-    usage_instructions="""
+    usage_instructions=f"""
 To load a dataset by Dataset-ID into a pandas dataframe, use the following code:
 ```python
-df = query_handler.query_dataset('Dataset-ID', {'dimension-name-1': 'value-1', ... , 'dimension-name-n': 'value-n'})
+df = query_handler.query_dataset('Dataset-ID', {{'dimension-name-1': 'value-1', ... , 'dimension-name-n': 'value-n'}})
 ```
 A filter value is matched according to the column type: use a string for text columns and a number for numeric columns
-(e.g. `{'time_period': 2022}` when `time_period` is numeric, never `'2022'`). A list of values matches any of them.
+(e.g. `{{'time_period': 2022}}` when `time_period` is numeric, never `'2022'`). A list of values matches any of them.
 If a column or value is invalid the call raises an error that lists the available columns.
+
+To compute a result in SQL (filters, aggregations, rankings, joins across datasets), run a query on the dataset tables:
+```python
+df = query_handler.run_sql("SELECT ref_area, SUM(observation) AS total FROM dataset_oecd_dsd_eo_df_eo WHERE ... GROUP BY ref_area ORDER BY total DESC")
+```
+- Each dataset is a table named `dataset_<namespace>_<id>`, in lower case with '-' replaced by '_': the Dataset-ID
+  'oecd.dsd_eo_df_eo' is the table `dataset_oecd_dsd_eo_df_eo`, 'ons.mid-year-pop-est' is `dataset_ons_mid_year_pop_est`.
+- {SQL_DIALECTS[ATHENA_ENGINE]}
+- One read-only statement per call. Query tables by name: reading files or S3 paths is not allowed.
+- Prefer SQL to pandas for filters, aggregations and joins, so that only the rows you need are returned: a call
+  returns at most 10,000 rows. Add `ORDER BY` when the row order matters.
+- Compare text columns with quoted strings and numeric columns with numbers.
 """)
 
 
@@ -104,6 +124,17 @@ def visualize_interactive_chart(chart_path: str, chart_type: str = "plotly"):
 
 
 VISUALIZATION_TOOLS = ('visualize_image', 'visualize_interactive_chart')
+
+
+def parse_answer(text):
+    """The final answer as a dict with at least 'answer'. The model is asked for one JSON object, but it can
+    also return plain text, or several JSON objects (repaired as a list): the last object with an answer wins."""
+    data = repair_json(text, return_objects=True)
+    if isinstance(data, list):
+        data = next((d for d in reversed(data) if isinstance(d, dict) and 'answer' in d), None)
+    if not isinstance(data, dict) or 'answer' not in data:
+        data = {'answer': text}
+    return data
 
 
 class DataAnalystAgent:
@@ -178,9 +209,7 @@ class DataAnalystAgent:
         return '\n'.join(prompt_buffer)
 
     def __post_process_result(self, response):
-        response_data = repair_json(str(response), return_objects=True)
-        if type(response_data) is str:
-            response_data = {"answer": response_data}
+        response_data = parse_answer(str(response))
 
         metrics = response.metrics.get_summary()
         accumulated = metrics.get('accumulated_metrics', {})
@@ -205,6 +234,8 @@ class DataAnalystAgent:
             query_metrics = executor_state['query_handler'].metrics()
             datasets = []
             for dataset, count in query_metrics['datasets'].items():
+                if dataset.startswith('dataset_'):  # table name used in SQL
+                    dataset = self.datasets_loader.dataset_of_table(dataset) or dataset
                 metadata = self.datasets_loader.load_metadata(dataset)
                 if metadata is None:
                     continue

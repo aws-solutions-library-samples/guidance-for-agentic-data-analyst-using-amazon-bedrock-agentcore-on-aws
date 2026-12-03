@@ -99,7 +99,7 @@ jobs:
           docker run --rm --entrypoint python data-analyst-agent:ci -c "
           import importlib.metadata as md
           import bedrock_agentcore, strands, strands_code_agent, smolagents, boto3, s3fs
-          import numpy, pandas, scipy, matplotlib, seaborn, plotly, json_repair, jinja2
+          import numpy, pandas, pyarrow, scipy, matplotlib, seaborn, plotly, json_repair, jinja2
           from bedrock_agentcore.runtime import BedrockAgentCoreApp
           from strands_code_agent.code_agent import CodeAgent
           print({p: md.version(p) for p in ['strands-agents', 'strands-code-agent', 'bedrock-agentcore', 'boto3']})

@@ -230,6 +230,8 @@ def compare(kind, base_records, new_records):
     for r in pick(new_records):
         B[r[key]].append(r)
     out = []
+    if kind == 'sql':
+        out.append(_compare_results(base_records, new_records, cat))
     for name, fn in metrics.items():
         rows, ratios, by_cat = [], [], defaultdict(list)
         for k in A:
@@ -246,6 +248,44 @@ def compare(kind, base_records, new_records):
             out.append(f"\nGeometric-mean speed-up over {len(ratios)} paired items: {geo_mean(ratios):.2f}x (95% CI {lo:.2f}–{hi:.2f}); "
                        + ', '.join(f"{c}: {geo_mean(v):.2f}x" for c, v in by_cat.items()))
     return '\n'.join(out)
+
+
+def _compare_results(base_records, new_records, cat):
+    """Same rows on both sides? Compares the result fingerprints (see sql_runtime.result_fingerprint)."""
+    def summary(records):
+        by_q = defaultdict(lambda: {'rows': set(), 'fingerprints': set(), 'errors': 0, 'unordered_limit': False})
+        for r in records:
+            if r.get('warmup'):
+                continue
+            s = by_q[r['query_id']]
+            sql = (r.get('query') or '').upper()
+            s['unordered_limit'] |= ' LIMIT ' in sql and 'ORDER BY' not in sql
+            if 'error' in r:
+                s['errors'] += 1
+            else:
+                s['rows'].add(r.get('rows'))
+                s['fingerprints'].add(r.get('fingerprint'))
+        return by_q
+    A, B = summary(base_records), summary(new_records)
+    rows, same = [], 0
+    for k in A:
+        if k not in B:
+            continue
+        a, b = A[k], B[k]
+        if a['errors'] or b['errors']:
+            verdict = f"errors: {a['errors']} / {b['errors']}"
+        elif None in a['fingerprints'] | b['fingerprints']:
+            verdict = 'rows equal' if a['rows'] == b['rows'] else 'ROWS DIFFER'
+        elif a['fingerprints'] == b['fingerprints'] and len(a['fingerprints']) == 1:
+            verdict, same = 'identical', same + 1
+        elif a['rows'] == b['rows'] and a['unordered_limit']:
+            verdict = 'same row count (LIMIT without ORDER BY: any rows qualify)'
+        else:
+            verdict = 'DIFFERENT'
+        rows.append([k, cat.get(k, '?'), '/'.join(str(x) for x in sorted(a['rows'] - {None})),
+                     '/'.join(str(x) for x in sorted(b['rows'] - {None})), verdict])
+    return (f"### Results: baseline vs new ({same} of {len(rows)} queries identical)\n\n"
+            + table(['id', 'category', 'baseline rows', 'new rows', 'result'], rows))
 
 
 def report(path):

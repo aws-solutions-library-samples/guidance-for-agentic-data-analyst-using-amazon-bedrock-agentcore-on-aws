@@ -3,12 +3,17 @@
 ## [Unreleased]
 
 ### Added
-- Evaluation tooling in one command line (`python -m aws_data_analyst.evaluation`): dataset retrieval, end-to-end agent runs with latency breakdown, cost and LLM-judged answer quality, SQL query latency, paired comparison of runs. Questions, reference answers and SQL corpus in `data/evaluation/`.
+- Amazon Athena, powered by DuckDB (Preview): the `datasets-duckdb-workgroup` workgroup with managed query results, and results read as Apache Arrow (`GetQueryResultStream`). The engine is selected by the SSM parameter `/data-analyst/athena-engine` (`duckdb` by default in the Preview Regions, `v3` elsewhere), and engine version 3 stays available.
+- `query_handler.run_sql()`: the agent can run one read-only SQL statement on the dataset tables (validated: no multiple statements, no writes, no S3 paths; at most 10,000 rows returned).
+- Local development with the Athena extension for DuckDB.
+- Evaluation tooling in one command line (`python -m aws_data_analyst.evaluation`): dataset retrieval, end-to-end agent runs with latency breakdown, cost and LLM-judged answer quality, SQL query latency per engine and result format with result comparison, paired comparison of runs. Questions, reference answers and SQL corpus in `data/evaluation/`.
 - Latency breakdown in the metrics returned with every answer (`metrics.agent.timeline`, `metrics.query.calls`, `metrics.service`).
 - Optional in-runtime SQL benchmark mode, off by default (`cdk deploy -c enableBenchmarkMode=true`).
 
 ### Changed
-- Athena queries run in `datasets-workgroup` (SSM `/data-analyst/athena-workgroup`) instead of the `primary` workgroup.
+- Athena queries run in the stack's workgroups (SSM `/data-analyst/athena-workgroup`, `/data-analyst/athena-duckdb-workgroup`) instead of the `primary` workgroup.
+- Offline tests run the agent's Athena queries on an in-process DuckDB instead of queued results.
+- boto3 1.44.18 (Athena `GetQueryResultStream`), strands-code-agent 0.6.0, pyarrow 22.0.0.
 
 ### Fixed
 - Dataset filters follow the column types of the Glue table (numeric columns, lists, `None`), so the agent's calls no longer fail with `bigint = varchar` or on non-string values.

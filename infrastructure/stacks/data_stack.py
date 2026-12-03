@@ -1,5 +1,6 @@
 from aws_cdk import (
     Stack,
+    Token,
     RemovalPolicy,
     Duration,
     aws_s3 as s3,
@@ -21,6 +22,11 @@ from stacks.solution import SOLUTION_USER_AGENT
 
 
 DEFAULT_EMBEDDER = "nova"
+
+# Amazon Athena, powered by DuckDB (Preview) is available in these Regions only.
+# See: https://docs.aws.amazon.com/athena/latest/ug/duckdb-availability.html
+DUCKDB_REGIONS = {"us-east-1", "us-east-2", "us-west-2", "eu-west-1", "ap-northeast-1"}
+ATHENA_ENGINES = ("duckdb", "v3")
 EMBEDDING_DIMENSION = 1024
 
 
@@ -219,6 +225,49 @@ class DataStack(Stack):
             self, "AthenaWorkgroupParam",
             parameter_name="/data-analyst/athena-workgroup",
             string_value=athena_workgroup.name
+        )
+
+        # Athena powered by DuckDB: a second workgroup, with Athena-managed query results (24 h retention),
+        # which are needed to read results as Apache Arrow. The engine v3 workgroup above stays as fallback.
+        # The first DuckDB workgroup in an account creates the service-linked role AWSServiceRoleForAmazonAthena
+        # with the deploying credentials (iam:CreateServiceLinkedRole), see the README prerequisites.
+        duckdb_available = not Token.is_unresolved(self.region) and self.region in DUCKDB_REGIONS
+        self.athena_engine = self.node.try_get_context("athenaEngine") or ("duckdb" if duckdb_available else "v3")
+        if self.athena_engine not in ATHENA_ENGINES:
+            raise ValueError(f"athenaEngine must be one of {ATHENA_ENGINES}, got '{self.athena_engine}'")
+        if self.athena_engine == "duckdb" and not duckdb_available:
+            raise ValueError(f"Athena powered by DuckDB is not available in {self.region}: use -c athenaEngine=v3. "
+                             f"Available Regions: {', '.join(sorted(DUCKDB_REGIONS))}")
+        duckdb_workgroup_name = ""
+        if duckdb_available:
+            duckdb_workgroup = athena.CfnWorkGroup(
+                self, "AthenaDuckDBWorkgroup",
+                name="datasets-duckdb-workgroup",  # 'duckdb', 'athena-duckdb' and 'athenaduckdb' are reserved names
+                description="Workgroup for querying datasets with Amazon Athena, powered by DuckDB",
+                state="ENABLED",
+                work_group_configuration=athena.CfnWorkGroup.WorkGroupConfigurationProperty(
+                    managed_query_results_configuration=athena.CfnWorkGroup.ManagedQueryResultsConfigurationProperty(
+                        enabled=True
+                    ),
+                    enforce_work_group_configuration=True,
+                    publish_cloud_watch_metrics_enabled=True,
+                    engine_version=athena.CfnWorkGroup.EngineVersionProperty(
+                        selected_engine_version="DuckDB"
+                    )
+                ),
+                tags=[{"key": "Project", "value": "Datasets"}]
+            )
+            duckdb_workgroup_name = duckdb_workgroup.name
+        ssm.StringParameter(
+            self, "AthenaDuckDBWorkgroupParam",
+            parameter_name="/data-analyst/athena-duckdb-workgroup",
+            string_value=duckdb_workgroup_name or "none"
+        )
+        # Engine used by the agent. Changing the parameter switches the engine for new sessions, without a redeploy.
+        ssm.StringParameter(
+            self, "AthenaEngineParam",
+            parameter_name="/data-analyst/athena-engine",
+            string_value=self.athena_engine
         )
 
         # Lambda function to automatically create Glue tables when Parquet files are uploaded

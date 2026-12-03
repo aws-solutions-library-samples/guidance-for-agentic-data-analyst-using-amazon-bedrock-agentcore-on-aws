@@ -267,6 +267,8 @@ class AgentCoreStack(Stack):
                     "athena:StartQueryExecution",
                     "athena:GetQueryExecution", 
                     "athena:GetQueryResults",
+                    "athena:GetQueryResultStream",  # Apache Arrow results (DuckDB workgroup)
+                    "athena:GetWorkGroup",
                     "athena:StopQueryExecution"
                 ],
                 resources=["*"]
