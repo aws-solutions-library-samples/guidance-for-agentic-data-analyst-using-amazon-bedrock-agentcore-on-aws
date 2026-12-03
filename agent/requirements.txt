@@ -13,7 +13,7 @@ smolagents==1.24.0
 # Used by the Agent for the data-analysis code
 numpy==1.26.4
 pandas==2.2.3
-pyarrow==22.0.0
+pyarrow==23.0.1
 scipy==1.17.1
 
 # Visualization
