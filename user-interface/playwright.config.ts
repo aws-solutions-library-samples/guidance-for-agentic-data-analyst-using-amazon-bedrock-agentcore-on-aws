@@ -26,7 +26,7 @@ const buildEnv = (useLocalAgent: boolean) => ({
 type WebServer = Extract<NonNullable<PlaywrightTestConfig['webServer']>, { command: string }>;
 
 const previewServer = (name: string, port: number, useLocalAgent: boolean): WebServer => ({
-  command: `npx vite build --outDir e2e/.dist/${name} --emptyOutDir --logLevel warn && npx vite preview --outDir e2e/.dist/${name} --host 127.0.0.1 --port ${port} --strictPort`,
+  command: `npx vite build --outDir e2e/.dist/${name} --emptyOutDir --logLevel warn && npx vite preview --outDir e2e/.dist/${name} --host 127.0.0.1 --port ${port} --strictPort --bypass-lock`,
   url: `http://127.0.0.1:${port}`,
   env: buildEnv(useLocalAgent),
   reuseExistingServer: !CI,
